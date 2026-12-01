@@ -59,6 +59,7 @@ are rejected.
 | Method | Suffix | Role | Body and result |
 | --- | --- | --- | --- |
 | GET | empty | Device or developer | 200, array of visible sessions, newest first |
+| POST | `/logout` | Developer | Empty body; 204, revoke the current password login session |
 | GET | `/devices` | Developer | 200, array of previously supported device IDs for this developer |
 | GET | `/device-uuids` | Developer | 200, JSON object mapping visible enrollment IDs to device UUIDs, or `{}` |
 | PUT | `/device-identity` | Device | JSON `{"uuid":"03dd382c-826d-4d14-9607-6a95d0b9e91b"}`; canonical version-4 UUID. 204 on success |

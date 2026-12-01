@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -360,4 +361,32 @@ func TestDeveloperDeclinesAnUnclaimedCustomerRequest(t *testing.T) {
 		t.Fatal("the device did not receive the decline")
 	}
 	do(http.MethodPost, "/start-ssh", "device-token", `{"duration_minutes":5}`, 201)
+}
+
+func TestDeveloperLogoutRevokesOnlyCurrentSession(t *testing.T) {
+	now := time.Now()
+	token := strings.Repeat("a", 64)
+	another := strings.Repeat("b", 64)
+	a := &api{
+		login: &developerLogin{sessions: map[string]loginSession{
+			token:   {id: "alice", expires: now.Add(time.Hour)},
+			another: {id: "alice", expires: now.Add(time.Hour)},
+		}},
+		now: func() time.Time { return now },
+	}
+	routes := a.routes()
+	request := func(method, path, bearer string, status int) {
+		t.Helper()
+		r := httptest.NewRequest(method, basePath+path, nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s status %d, want %d", path, w.Code, status)
+		}
+	}
+	request(http.MethodGet, "/preferences", token, 200)
+	request(http.MethodPost, "/logout", token, 204)
+	request(http.MethodGet, "/preferences", token, 401)
+	request(http.MethodGet, "/preferences", another, 200)
 }

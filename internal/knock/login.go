@@ -102,3 +102,20 @@ func (a *api) loginDeveloper(w http.ResponseWriter, r *http.Request) {
 	a.login.sessions[token] = loginSession{id: input.Username, expires: now.Add(8 * time.Hour)}
 	writeJSON(w, http.StatusOK, map[string]string{"access_token": token, "developer_id": input.Username})
 }
+
+func (a *api) logoutDeveloper(w http.ResponseWriter, r *http.Request) {
+	if a.developer(r) == "" {
+		failure(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if !emptyBody(w, r) {
+		return
+	}
+	if a.login != nil {
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		a.login.mu.Lock()
+		delete(a.login.sessions, token)
+		a.login.mu.Unlock()
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

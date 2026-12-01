@@ -140,6 +140,7 @@ func (a *api) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+basePath, a.list)
 	mux.HandleFunc("POST "+basePath+"/login", a.loginDeveloper)
+	mux.HandleFunc("POST "+basePath+"/logout", a.logoutDeveloper)
 	mux.HandleFunc("GET "+basePath+"/devices", a.previousDevices)
 	mux.HandleFunc("GET "+basePath+"/device-aliases", a.listDeviceAliases)
 	mux.HandleFunc("GET "+basePath+"/device-uuids", a.getDeviceUUIDs)

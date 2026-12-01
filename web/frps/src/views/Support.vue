@@ -41,7 +41,19 @@ const credential = ref('')
 const username = ref('admin')
 const password = ref('')
 const tokenMode = ref(false)
-const token = ref('')
+const loginStorageKey = 'knock.developer-session'
+function savedLogin() {
+  try { return sessionStorage.getItem(loginStorageKey) || '' } catch { return '' }
+}
+function storeLogin(value: string) {
+  try {
+    if (value) sessionStorage.setItem(loginStorageKey, value)
+    else sessionStorage.removeItem(loginStorageKey)
+  } catch {
+    // Sign-in still works when browser storage is disabled.
+  }
+}
+const token = ref(savedLogin())
 const publicKey = ref('')
 const duration = ref(30)
 const durationUnit = ref('min')
@@ -85,16 +97,36 @@ const labels = computed<Record<string, string>>(() => ({
   expired: t('Expired', '已超时'),
 }))
 
+function clearLogin() {
+  token.value = ''
+  storeLogin('')
+  sessions.value = []
+  devices.value = []
+  deviceAliases.value = {}
+  deviceUUIDs.value = {}
+  selected.value = ''
+  device.value = ''
+  editingDevice.value = ''
+  publicKey.value = ''
+  credential.value = ''
+  password.value = ''
+}
+
 async function api<T>(suffix = '', data?: object, method = data ? 'POST' : 'GET'): Promise<T> {
+  const requestToken = token.value
   const response = await fetch(path + suffix, {
     method,
-    headers: { Authorization: `Bearer ${token.value}`, ...(data ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { Authorization: `Bearer ${requestToken}`, ...(data ? { 'Content-Type': 'application/json' } : {}) },
     body: data ? JSON.stringify(data) : undefined,
     cache: 'no-store',
     redirect: 'error',
     signal: AbortSignal.timeout(4000),
   })
   if (!response.ok) {
+    if (response.status === 401 && suffix !== '/login' && requestToken && requestToken === token.value) {
+      clearLogin()
+      throw new Error(t('Your session expired. Sign in again.', '登录已失效，请重新登录。'))
+    }
     const body = await response.json().catch(() => null)
     throw new Error(body?.error || `HTTP ${response.status}`)
   }
@@ -170,10 +202,11 @@ async function switchLanguage() {
 
 async function connect() {
   if (tokenMode.value) {
+    storeLogin('')
     token.value = credential.value.trim()
     credential.value = ''
     await refresh()
-    await fetchLanguage()
+    if (token.value) await fetchLanguage()
     return
   }
   try {
@@ -182,6 +215,7 @@ async function connect() {
       username: username.value.trim(), password: password.value,
     })
     token.value = signedIn.access_token
+    storeLogin(signedIn.access_token)
     error.value = ''
   } catch (cause) {
     error.value = String(cause)
@@ -191,6 +225,18 @@ async function connect() {
   }
   await refresh()
   if (token.value) await fetchLanguage()
+}
+
+async function signOut() {
+  if (loading.value || !token.value) return
+  loading.value = true
+  try {
+    await api<void>('/logout', undefined, 'POST').catch(() => undefined)
+  } finally {
+    clearLogin()
+    error.value = ''
+    loading.value = false
+  }
 }
 
 function selectDevice(id: string) {
@@ -330,6 +376,9 @@ async function copySSH(command: string) {
 }
 let clock: ReturnType<typeof setInterval>
 onMounted(() => {
+  if (token.value) void refresh().then(() => {
+    if (token.value) return fetchLanguage()
+  })
   clock = setInterval(() => {
     now.value = Date.now()
     void refresh()
@@ -347,6 +396,9 @@ onUnmounted(() => clearInterval(clock))
       </div>
       <div class="heading-tools">
         <span v-if="token" class="live">{{ t('Auto-refresh', '自动刷新') }}</span>
+        <button v-if="token" type="button" class="language-button" :disabled="loading" @click="signOut">
+          {{ t('Sign out', '退出登录') }}
+        </button>
         <button type="button" class="language-button" :disabled="savingLanguage" @click="switchLanguage">
           {{ t('简体中文', 'English') }}
         </button>

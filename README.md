@@ -37,6 +37,8 @@ The language button in the console header switches between English and Simplifie
 
 In **Supported devices**, choose **Rename** to assign a nickname of up to 48 characters. Leave it blank to show the device ID again. Nicknames are saved on the server for your developer account and follow the existing device enrollment. The console displays the device UUID and applies the nickname to later requests from that device.
 
+Password sign-in survives refreshing the current browser tab for the lifetime of the login session. Use **Sign out** to end it.
+
 ## Install and operate
 
 1. Download the Linux AMD64 or ARM64 archive and verify it against
