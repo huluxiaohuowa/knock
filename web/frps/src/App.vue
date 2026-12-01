@@ -92,6 +92,7 @@
             Proxies
           </router-link>
         </nav>
+        <div id="knock-support-sidebar"></div>
       </aside>
 
       <main id="content">

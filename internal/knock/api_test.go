@@ -119,3 +119,56 @@ func TestSupportWorkflow(t *testing.T) {
 		t.Fatalf("response window did not expire: %s", state)
 	}
 }
+
+func TestForgetDevice(t *testing.T) {
+	now := time.Now().UTC()
+	stateFile := filepath.Join(t.TempDir(), "sessions.json")
+	a := &api{
+		sessions: map[string]session{
+			"alice-history": {ID: "alice-history", DeviceID: "node", DeveloperID: "alice", State: "ended", ReadyAt: &now},
+			"bob-history":   {ID: "bob-history", DeviceID: "node", DeveloperID: "bob", State: "ended", ReadyAt: &now},
+			"active":        {ID: "active", DeviceID: "node", DeveloperID: "alice", State: "requested", ExpiresAt: now.Add(time.Minute)},
+		},
+		devices:     map[string]string{"node": "device"},
+		deviceNames: map[string]string{"node": "Repair lab"},
+		developers:  map[string]string{"alice": "alice", "bob": "bob"},
+		stateFile:   stateFile,
+		now:         func() time.Time { return now },
+	}
+	handler := a.routes()
+	request := func(method, suffix, token string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, basePath+suffix, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s returned %d, want %d", suffix, w.Code, status)
+		}
+		return w
+	}
+	if !bytes.Contains(request(http.MethodGet, "", "alice", 200).Body.Bytes(), []byte(`"device_name":"Repair lab"`)) {
+		t.Fatal("developer session list did not include the configured device name")
+	}
+	request(http.MethodDelete, "/devices/node", "device", 401)
+	request(http.MethodDelete, "/devices/node", "alice", 409)
+	delete(a.sessions, "active")
+	request(http.MethodDelete, "/devices/node", "alice", 204)
+	request(http.MethodDelete, "/devices/node", "alice", 404)
+	persisted, err := loadSessions(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.sessions = persisted
+	if a.hasPreviousDevice("alice", "node") || !a.hasPreviousDevice("bob", "node") {
+		t.Fatal("device removal did not persist for just the requesting developer")
+	}
+	deviceHistory := request(http.MethodGet, "", "device", 200).Body.Bytes()
+	if !bytes.Contains(deviceHistory, []byte("alice-history")) || bytes.Contains(deviceHistory, []byte("forgotten_device")) {
+		t.Fatal("device removal deleted history or exposed internal state")
+	}
+	a.sessions["new"] = session{DeviceID: "node", DeveloperID: "alice", State: "ended", ReadyAt: &now}
+	if !a.hasPreviousDevice("alice", "node") {
+		t.Fatal("a newly completed session must restore the device")
+	}
+}

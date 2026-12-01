@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -29,6 +30,7 @@ type session struct {
 	ID                string         `json:"id"`
 	PairingCode       string         `json:"pairing_code"`
 	DeviceID          string         `json:"device_id"`
+	DeviceName        string         `json:"device_name,omitempty"`
 	DeveloperID       string         `json:"developer_id,omitempty"`
 	State             string         `json:"state"`
 	Initiator         string         `json:"initiator,omitempty"`
@@ -42,18 +44,20 @@ type session struct {
 	SSHKeyFingerprint string         `json:"ssh_key_fingerprint,omitempty"`
 	SSH               *sshConnection `json:"ssh,omitempty"`
 	WebURL            string         `json:"web_url,omitempty"`
+	ForgottenDevice   bool           `json:"forgotten_device,omitempty"`
 	sshSeenAt         time.Time
 }
 
 type api struct {
-	mu         sync.Mutex
-	sessions   map[string]session
-	devices    map[string]string
-	developers map[string]string
-	stateFile  string
-	sshHost    string
-	now        func() time.Time
-	login      *developerLogin
+	mu          sync.Mutex
+	sessions    map[string]session
+	devices     map[string]string
+	deviceNames map[string]string
+	developers  map[string]string
+	stateFile   string
+	sshHost     string
+	now         func() time.Time
+	login       *developerLogin
 }
 
 func Listen() (net.Listener, *http.Server, error) {
@@ -73,6 +77,10 @@ func Listen() (net.Listener, *http.Server, error) {
 		return nil, nil, errors.New("Knock requires TLS for non-loopback listeners")
 	}
 	devices, err := loadIdentities(os.Getenv("KNOCK_DEVICES_FILE"), "device", os.Getenv("KNOCK_DEVICE_TOKEN"))
+	if err != nil {
+		return nil, nil, err
+	}
+	deviceNames, err := loadDeviceNames(os.Getenv("KNOCK_DEVICE_NAMES_FILE"), devices)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -110,7 +118,7 @@ func Listen() (net.Listener, *http.Server, error) {
 		return nil, nil, err
 	}
 	control := &api{
-		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login,
+		devices: devices, deviceNames: deviceNames, developers: developers, stateFile: stateFile, sessions: sessions, login: login,
 		sshHost: host, now: func() time.Time { return time.Now().UTC() },
 	}
 	return listener, &http.Server{
@@ -124,6 +132,7 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("GET "+basePath, a.list)
 	mux.HandleFunc("POST "+basePath+"/login", a.loginDeveloper)
 	mux.HandleFunc("GET "+basePath+"/devices", a.previousDevices)
+	mux.HandleFunc("DELETE "+basePath+"/devices/{id}", a.forgetDevice)
 	mux.HandleFunc("POST "+basePath, a.create)
 	mux.HandleFunc("POST "+basePath+"/start-ssh", a.startSSH)
 	mux.HandleFunc("POST "+basePath+"/offer-ssh", a.offerSSH)
@@ -187,6 +196,10 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 			!(s.State == "pending" && s.DeveloperID == "" && a.devices[s.DeviceID] != "")) {
 			continue
 		}
+		if developer != "" {
+			s.DeviceName = a.deviceNames[s.DeviceID]
+		}
+		s.ForgottenDevice = false
 		result = append(result, s)
 	}
 	a.mu.Unlock()
@@ -227,6 +240,7 @@ func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 			return
 		}
 		if s.State == to {
+			s.ForgottenDevice = false
 			writeJSON(w, http.StatusOK, s)
 			return
 		}
@@ -271,7 +285,7 @@ func (a *api) respond(w http.ResponseWriter, status int, s session) {
 
 func (a *api) hasPreviousDevice(developer, device string) bool {
 	for _, s := range a.sessions {
-		if s.DeveloperID == developer && s.DeviceID == device && s.ReadyAt != nil && !active(s.State) {
+		if s.DeveloperID == developer && s.DeviceID == device && s.ReadyAt != nil && !active(s.State) && !s.ForgottenDevice {
 			return true
 		}
 	}
@@ -295,6 +309,41 @@ func (a *api) previousDevices(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	slices.Sort(result)
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *api) forgetDevice(w http.ResponseWriter, r *http.Request) {
+	developer := a.developer(r)
+	if developer == "" {
+		failure(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	device := r.PathValue("id")
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.expire()
+	if a.devices[device] == "" || !a.hasPreviousDevice(developer, device) {
+		failure(w, http.StatusNotFound, "not_found")
+		return
+	}
+	for _, s := range a.sessions {
+		if s.DeveloperID == developer && s.DeviceID == device && active(s.State) {
+			failure(w, http.StatusConflict, "active_session")
+			return
+		}
+	}
+	updated := maps.Clone(a.sessions)
+	for id, s := range updated {
+		if s.DeveloperID == developer && s.DeviceID == device && s.ReadyAt != nil {
+			s.ForgottenDevice = true
+			updated[id] = s
+		}
+	}
+	if a.stateFile != "" && writeSessions(a.stateFile, updated) != nil {
+		failure(w, http.StatusInternalServerError, "persist_failed")
+		return
+	}
+	a.sessions = updated
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func active(state string) bool {

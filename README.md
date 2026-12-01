@@ -7,6 +7,8 @@ of [V-Knock](https://github.com/ictrektech/v-knock).
 
 [简体中文](README_zh.md) · [Downloads](https://github.com/huluxiaohuowa/knock/releases) · [Deployment and API](KNOCK.md)
 
+Deployment operators can set display names for enrolled devices. The console uses them in the queue, history and device picker.
+
 ## Screenshot
 
 ![Developer console showing the request queue and a ready connection. Demo identifiers and addresses are shown.](docs/screenshots/server-en.png)
@@ -29,6 +31,8 @@ SSH port and username, a copyable SSH command, and a VOS management link.
 The SSH and HTTPS bindings have separate ports in `28000–38000/TCP`.
 A device can have multiple concurrent support sessions. Closing a session
 releases its two ports and its key without interrupting another engineer.
+
+Select a previously supported device in the left sidebar to offer support. You can remove a device from your list after its active sessions end. A later completed session adds the device again.
 
 ## Install and operate
 

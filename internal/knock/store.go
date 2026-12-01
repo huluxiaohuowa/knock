@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
 )
 
 var identityID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
@@ -32,6 +34,27 @@ func loadIdentities(file, fallbackID, fallbackToken string) (map[string]string, 
 		}
 	}
 	return tokens, nil
+}
+
+func loadDeviceNames(path string, devices map[string]string) (map[string]string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("cannot read Knock device names file")
+	}
+	var names map[string]string
+	if json.Unmarshal(raw, &names) != nil || names == nil {
+		return nil, errors.New("invalid Knock device names file")
+	}
+	for id, name := range names {
+		if devices[id] == "" || strings.TrimSpace(name) == "" || len(name) > 120 || strings.ContainsFunc(name, unicode.IsControl) {
+			return nil, errors.New("invalid Knock device name or unregistered device ID")
+		}
+		names[id] = strings.TrimSpace(name)
+	}
+	return names, nil
 }
 
 func loadSessions(path string) (map[string]session, error) {

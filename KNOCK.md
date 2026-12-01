@@ -22,6 +22,23 @@ single-pair environment variables remain available for local development.
 `KNOCK_STATE_FILE` stores the session history on a private writable volume.
 Run one control service per state file. Ready sessions are revoked on restart.
 
+The developer sidebar lists previously supported devices. To remove one, call
+`DELETE /api/v1/sessions/devices/{id}` using your developer Bearer token and
+the registered device ID. It returns HTTP 204 on removal, 401
+`unauthorized` for invalid credentials, 404 `not_found` when the
+device is absent from your list, 409 `active_session` if you still have an
+active session on that device, or 500 `persist_failed` if saving fails.
+Removal persists, leaves session history intact and prevents new offers
+to that device until you complete another support session on it.
+
+Set `KNOCK_DEVICE_NAMES_FILE` to an optional JSON object mapping registered
+device IDs to display names, such as `{"device-001":"Repair lab workstation"}`.
+Names appear in the developer queue, history and device picker. The
+developer session list optionally includes `device_name`. Device auth,
+session history, `device_id` and the previous-devices API still use the
+registered ID. The console uses that ID as a fallback when no display name
+is configured.
+
 Knock reserves relay ports from `28000–38000/TCP` for its temporary proxies.
 The infrastructure operator allows the necessary inbound range and keeps
 any existing rules for regular FRP traffic. If the existing FRP configuration
