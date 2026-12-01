@@ -291,6 +291,7 @@ func TestAuthenticatedDeviceUUIDPreservesEnrollment(t *testing.T) {
 		},
 		aliases:   map[string]map[string]string{"alice": {"existing": "Workshop"}},
 		stateFile: filepath.Join(t.TempDir(), "sessions.json"),
+		sshHost:   "relay.example.com",
 		now:       func() time.Time { return now },
 	}
 	h := a.routes()
