@@ -2,7 +2,7 @@ name: Knock server release
 
 on:
   push:
-    tags: ['knock-v*', 'v[0-9]+.[0-9]+.[0-9]+']
+    tags: ['knock-v*', 'v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+[+]knock']
   schedule:
     - cron: '17 2 1 * *'
   workflow_dispatch:
@@ -24,9 +24,10 @@ jobs:
         shell: bash
         run: |
           tag="${GITHUB_REF_NAME#knock-}"
+          tag="${tag%+knock}"
           if [[ "$GITHUB_REF_TYPE" == tag && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            if [[ "$GITHUB_REF_NAME" == "$tag" ]]; then
-              subject=$(git for-each-ref --format '%(contents:subject)' "refs/tags/$tag")
+            if [[ "$GITHUB_REF_NAME" != knock-v* ]]; then
+              subject=$(git for-each-ref --format '%(contents:subject)' "refs/tags/$GITHUB_REF_NAME")
               if [[ "$subject" != "Knock Server release $tag" ]]; then
                 echo "publish=false" >> "$GITHUB_OUTPUT"
                 exit 0
@@ -92,6 +93,7 @@ jobs:
         if: steps.release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           gh release create "$GITHUB_REF_NAME" release/* \
-            --verify-tag --title "${GITHUB_REF_NAME#knock-}" --generate-notes --latest
+            --verify-tag --title "v$VERSION" --generate-notes --latest

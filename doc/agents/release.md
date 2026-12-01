@@ -18,6 +18,8 @@ advances to `v1.0.0`.
 The helper pushes an annotated `vX.Y.Z` tag with the subject
 `Knock Server release vX.Y.Z`. This distinguishes new Knock tags from
 inherited upstream FRP tags. Historical `knock-vX.Y.Z` tags remain valid.
+When an upstream tag already uses that version, the helper uses
+`vX.Y.Z+knock`. The release title remains `vX.Y.Z`.
 The workflow publishes Linux AMD64 and ARM64 images through the
 `SWR_DOCKER_AUTH` repository secret. It packages the same binaries with
 architecture-specific Compose files, publishes the archives with their

@@ -23,7 +23,8 @@ minor=0
 patch=0
 while read -r tag subject; do
   version=${tag#knock-}
-  if [[ $tag == "$version" && $subject != "Knock Server release $version" ]]; then
+  version=${version%+knock}
+  if [[ $tag != knock-v* && $subject != "Knock Server release $version" ]]; then
     continue
   fi
   if [[ $version =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -53,12 +54,16 @@ major=$((major + minor / 1000))
 minor=$((minor % 1000))
 
 next="v$major.$minor.$patch"
-if git show-ref --verify --quiet "refs/tags/$next"; then
-  printf 'Tag already exists: %s\n' "$next" >&2
+tag=$next
+if git show-ref --verify --quiet "refs/tags/$tag"; then
+  tag="$next+knock"
+fi
+if git show-ref --verify --quiet "refs/tags/$tag"; then
+  printf 'Tag already exists: %s\n' "$tag" >&2
   exit 1
 fi
 printf '%s\n' "$next"
 if [[ ${2:-} != --dry-run ]]; then
-  git tag -a "$next" -m "Knock Server release $next"
-  git push origin "refs/tags/$next"
+  git tag -a "$tag" -m "Knock Server release $next"
+  git push origin "refs/tags/$tag"
 fi
