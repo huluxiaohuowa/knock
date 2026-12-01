@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -122,6 +123,18 @@ func runServer(cfg *v1.ServerConfig) error {
 		log.Infof("frps uses command line arguments for config")
 	}
 
+	if os.Getenv("KNOCK_CONTROL_ONLY") == "1" {
+		listener, control, err := knock.Listen()
+		if err != nil {
+			return err
+		}
+		if control == nil {
+			return errors.New("standalone Knock control requires KNOCK_LISTEN")
+		}
+		defer listener.Close()
+		return serveKnockControl(listener, control)
+	}
+
 	svr, err := server.NewService(cfg)
 	if err != nil {
 		return err
@@ -134,8 +147,7 @@ func runServer(cfg *v1.ServerConfig) error {
 		defer listener.Close()
 		defer control.Close()
 		go func() {
-			frontend, _ := fs.Sub(knockweb.EmbedFS, "dist")
-			if err := knock.Serve(listener, control, frontend); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := serveKnockControl(listener, control); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Errorf("Knock API stopped: %v", err)
 			}
 		}()
@@ -143,4 +155,12 @@ func runServer(cfg *v1.ServerConfig) error {
 	log.Infof("frps started successfully")
 	svr.Run(context.Background())
 	return nil
+}
+
+func serveKnockControl(listener net.Listener, control *http.Server) error {
+	frontend, err := fs.Sub(knockweb.EmbedFS, "dist")
+	if err != nil {
+		return err
+	}
+	return knock.Serve(listener, control, frontend)
 }

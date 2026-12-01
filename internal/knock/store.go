@@ -58,6 +58,18 @@ func loadDeveloperLocales(stateFile string) (map[string]string, error) {
 }
 
 func loadSessions(path string) (map[string]session, error) {
+	return loadSessionsAt(path, false, time.Now().UTC())
+}
+
+const relayHeartbeatTimeout = 10 * time.Second
+
+// A separate on-disk field keeps relay heartbeat timestamps out of API responses.
+type storedSession struct {
+	session
+	HeartbeatAt *time.Time `json:"relay_heartbeat_at,omitempty"`
+}
+
+func loadSessionsAt(path string, keepLive bool, now time.Time) (map[string]session, error) {
 	sessions := make(map[string]session)
 	if path == "" {
 		return sessions, nil
@@ -69,16 +81,23 @@ func loadSessions(path string) (map[string]session, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(raw, &sessions); err != nil || sessions == nil {
+	var stored map[string]storedSession
+	if err := json.Unmarshal(raw, &stored); err != nil || stored == nil {
 		return nil, errors.New("invalid Knock session store")
 	}
-	// A restart cannot establish whether a former tunnel still exists.
-	for id, s := range sessions {
+	for id, record := range stored {
+		s := record.session
 		if s.State == "ready" {
-			s.State = "ended"
-			s.clearSSH()
-			sessions[id] = s
+			// Only a separate control program can restart without taking down FRP.
+			if keepLive && record.HeartbeatAt != nil && !record.HeartbeatAt.After(now) &&
+				now.Sub(*record.HeartbeatAt) <= relayHeartbeatTimeout && now.Before(s.ExpiresAt) {
+				s.sshSeenAt = *record.HeartbeatAt
+			} else {
+				s.State = "ended"
+				s.clearSSH()
+			}
 		}
+		sessions[id] = s
 	}
 	return sessions, nil
 }
@@ -89,7 +108,7 @@ func (a *api) saveSession(s session) error {
 	if a.stateFile == "" {
 		return nil
 	}
-	if err := writeSessions(a.stateFile, a.sessions); err != nil {
+	if err := a.persistSessions(a.sessions); err != nil {
 		if existed {
 			a.sessions[s.ID] = old
 		} else {
@@ -98,6 +117,21 @@ func (a *api) saveSession(s session) error {
 		return err
 	}
 	return nil
+}
+
+func (a *api) persistSessions(sessions map[string]session) error {
+	if !a.keepLiveSessions {
+		return writeSessions(a.stateFile, sessions)
+	}
+	records := make(map[string]storedSession, len(sessions))
+	for id, s := range sessions {
+		record := storedSession{session: s}
+		if s.State == "ready" && !s.sshSeenAt.IsZero() {
+			record.HeartbeatAt = &s.sshSeenAt
+		}
+		records[id] = record
+	}
+	return writeSessions(a.stateFile, records)
 }
 
 func writeSessions(path string, value any) error {
@@ -119,7 +153,7 @@ func (a *api) expire() {
 	for id, s := range a.sessions {
 		if active(s.State) && !now.Before(s.ExpiresAt) {
 			s.State = "expired"
-		} else if s.State == "ready" && now.Sub(s.sshSeenAt) > 10*time.Second {
+		} else if s.State == "ready" && now.Sub(s.sshSeenAt) > relayHeartbeatTimeout {
 			s.State = "ended"
 		} else {
 			continue

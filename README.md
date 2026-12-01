@@ -58,6 +58,14 @@ Supported devices are sorted by the most recent successful connection. Drag the 
 
 ## Upgrade without interrupting support
 
+With [separate control and relay processes](KNOCK.md#rolling-relay-upgrades),
+start the new relay alongside the old one and switch only new approvals to it.
+Existing SSH and VOS channels stay on their original relay, including after a
+short reconnect. Retire the old relay after the operator status confirms it
+has no active sessions.
+
+An existing all-in-one installation needs this one-time migration:
+
 1. Download and check the new release, then run its `frps verify -c frps.toml`
    against your current configuration. Test the new server separately with
    separate listeners, test devices, and a separate state directory. Verify

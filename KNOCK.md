@@ -49,6 +49,50 @@ Knock. The relay port is allocated dynamically per proxy and is closed when
 the session stops. A custom relay for this workflow needs the Knock server's
 same allocation behavior.
 
+## Rolling relay upgrades
+
+Run the control service with its existing HTTPS address and a persistent
+state directory. Set `KNOCK_CONTROL_ONLY=1`, `KNOCK_STATE_FILE` to the
+session store, `KNOCK_RELAY_PORT_FILE` to an operator-owned file containing
+one decimal FRP listener port, and `KNOCK_OPERATOR_TOKEN` to a distinct
+secret of at least 32 characters. Run `frps` with these and the existing
+HTTPS and identity settings. Run each relay with `frps -c its-relay.toml`
+without `KNOCK_LISTEN` or `KNOCK_CONTROL_ONLY`.
+For containers, mount the selector's parent directory so replacement by
+rename is visible inside the container.
+
+Upgrade devices to a V-Knock version that supports `relay_port` before
+enabling the selector. Configure the same hostname, FRP token and TLS on
+both relays. Use different FRP listener ports and non-overlapping
+`allowPorts` inside 28000–38000 for their temporary channels. Keep both
+FRP listeners and both channel pools reachable during the upgrade.
+Devices with an explicit custom relay keep that configuration and need
+their own migration.
+
+1. Start and test the new relay on the alternate listener. Verify both
+   directions of TCP forwarding in its port pool from the intended network.
+   The production control service and old relay keep running.
+2. Atomically replace the selector file with the new FRP listener port.
+   Preserve its ownership and permissions, then rename the temporary file
+   from the same directory. The control service applies it to new approvals.
+   Existing sessions reconnect through their originally assigned relay.
+3. Confirm the new `selected_port` via `GET /api/v1/sessions/relay-status`
+   and verify both channels of a new test session. Stop the old relay only
+   once `active_by_port` omits the old port and, if using the original
+   default relay, also omits the `"0"` legacy entry.
+4. Roll back new approvals by putting the previous port back in the
+   selector. Keep both relays running until the generation being retired
+   has no active sessions.
+
+Control-only releases can be restarted separately, with the public HTTPS
+address and relay processes unchanged. Use the same state directory, one
+writer and a prevalidated binary. Resume device heartbeats within the
+client's approximately eight-second retry window. The server restores
+only ready sessions with a recent persisted heartbeat and unexpired
+authorization. If control cannot reliably resume within that window,
+defer its replacement until sessions drain. Separately operated FRP
+services that also carry non-Knock traffic need their own maintenance plan.
+
 ## Draining before an upgrade
 
 With an HTTPS ingress already in front of Knock, return HTTP 503 for the
@@ -81,6 +125,7 @@ are rejected.
 | Method | Suffix | Role | Body and result |
 | --- | --- | --- | --- |
 | GET | empty | Device or developer | 200, array of visible sessions, newest first |
+| GET | `/relay-status` | Operator | No body or query. Returns 200 with integer `selected_port` and object `active_by_port`. Its keys are decimal FRP listener ports and its values are positive counts of approved and ready sessions. Key `"0"` counts sessions without an assigned relay. An empty object means there are none. Returns 401 `unauthorized` for a missing or wrong operator token, 503 `relay_selection_unavailable` for an unreadable selector, and 404 when rotation is disabled. |
 | POST | `/logout` | Developer | Empty body; 204, revoke the current password login session |
 | GET | `/devices` | Developer | 200, array of previously supported device IDs, newest successful connection first |
 | GET | `/device-uuids` | Developer | 200, JSON object mapping visible enrollment IDs to device UUIDs, or `{}` |
@@ -100,6 +145,12 @@ are rejected.
 | POST | empty | Device | 201, legacy approval-only flow, pending for 30 minutes |
 | POST | `/{id}/request` | Developer | 200, legacy pending → requested |
 | POST | `/{id}/approve` | Device | 200, legacy requested → approved |
+
+A session approved while rotation is enabled includes integer
+`relay_port` in 1–65535. This is the FRP connection port, distinct from
+the SSH and VOS access ports. It remains assigned for the lifetime of that
+session. When omitted, the device uses its configured relay port. Approval
+returns 503 `relay_selection_unavailable` if the selector is unreadable.
 
 A session has a lowercase 32-character hex `id`, six-digit string
 `pairing_code` (leading zeroes preserved), `state` and UTC RFC 3339

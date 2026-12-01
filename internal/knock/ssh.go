@@ -1,11 +1,15 @@
 package knock
 
 import (
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -77,6 +81,9 @@ func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
 	s.DeveloperID = developer
 	s.State = "requested"
 	if s.Initiator == "customer" {
+		if !a.assignRelayPort(w, &s) {
+			return
+		}
 		s.State = "approved"
 		s.startAccess(a.now())
 	}
@@ -122,8 +129,12 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 	if s.State == "ready" && s.SSH != nil && s.SSH.Host == endpoint.Host && s.SSH.Port == endpoint.Port &&
 		s.SSH.User == endpoint.User && slices.Equal(s.SSH.Users, endpoint.Users) && s.WebURL == webURL {
 		s.sshSeenAt = a.now()
-		a.sessions[s.ID] = s
-		w.WriteHeader(http.StatusNoContent)
+		if a.keepLiveSessions {
+			a.respond(w, http.StatusNoContent, s)
+		} else {
+			a.sessions[s.ID] = s
+			w.WriteHeader(http.StatusNoContent)
+		}
 		return
 	}
 	if s.State != "approved" || s.SSHKey == "" || a.sshHost == "" ||
@@ -260,9 +271,63 @@ func (a *api) approveSSH(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusConflict, "invalid_state")
 		return
 	}
+	if !a.assignRelayPort(w, &s) {
+		return
+	}
 	s.State = "approved"
 	s.ExpiresAt = a.now().Add(provisionTTL)
 	a.respond(w, http.StatusOK, s)
+}
+
+func readRelayPort(path string) (int, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, fmt.Errorf("cannot read selected Knock relay port: %w", err)
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || port < 1 || port > 65535 {
+		return 0, errors.New("selected Knock relay port must be in 1–65535")
+	}
+	return port, nil
+}
+
+func (a *api) assignRelayPort(w http.ResponseWriter, s *session) bool {
+	if a.relayPortFile == "" {
+		return true
+	}
+	port, err := readRelayPort(a.relayPortFile)
+	if err != nil {
+		failure(w, http.StatusServiceUnavailable, "relay_selection_unavailable")
+		return false
+	}
+	s.RelayPort = port
+	return true
+}
+
+func (a *api) relayStatus(w http.ResponseWriter, r *http.Request) {
+	credential, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || subtle.ConstantTimeCompare([]byte(credential), []byte(a.operatorToken)) != 1 {
+		failure(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	port, err := readRelayPort(a.relayPortFile)
+	if err != nil {
+		failure(w, http.StatusServiceUnavailable, "relay_selection_unavailable")
+		return
+	}
+	a.expire()
+	counts := make(map[int]int)
+	for _, s := range a.sessions {
+		if s.State == "approved" || s.State == "ready" {
+			counts[s.RelayPort]++
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		SelectedPort int         `json:"selected_port"`
+		Active       map[int]int `json:"active_by_port"`
+	}{port, counts})
 }
 
 func (a *api) keyInstalled(w http.ResponseWriter, r *http.Request) {

@@ -34,6 +34,7 @@ type session struct {
 	State             string         `json:"state"`
 	Initiator         string         `json:"initiator,omitempty"`
 	DurationMinutes   int            `json:"duration_minutes,omitempty"`
+	RelayPort         int            `json:"relay_port,omitempty"`
 	CreatedAt         time.Time      `json:"created_at"`
 	RespondBy         time.Time      `json:"respond_by"`
 	ExpiresAt         time.Time      `json:"expires_at"`
@@ -49,17 +50,20 @@ type session struct {
 }
 
 type api struct {
-	mu         sync.Mutex
-	sessions   map[string]session
-	devices    map[string]string
-	developers map[string]string
-	stateFile  string
-	sshHost    string
-	now        func() time.Time
-	login      *developerLogin
-	locales    map[string]string
-	aliases    map[string]map[string]string
-	uuids      map[string]string
+	mu               sync.Mutex
+	sessions         map[string]session
+	devices          map[string]string
+	developers       map[string]string
+	stateFile        string
+	sshHost          string
+	relayPortFile    string
+	operatorToken    string
+	keepLiveSessions bool
+	now              func() time.Time
+	login            *developerLogin
+	locales          map[string]string
+	aliases          map[string]map[string]string
+	uuids            map[string]string
 }
 
 func Listen() (net.Listener, *http.Server, error) {
@@ -107,7 +111,21 @@ func Listen() (net.Listener, *http.Server, error) {
 		return nil, nil, errors.New("KNOCK_SSH_HOST must be a DNS name or IP address")
 	}
 	stateFile := os.Getenv("KNOCK_STATE_FILE")
-	sessions, err := loadSessions(stateFile)
+	relayPortFile := os.Getenv("KNOCK_RELAY_PORT_FILE")
+	operatorToken := os.Getenv("KNOCK_OPERATOR_TOKEN")
+	keepLiveSessions := os.Getenv("KNOCK_CONTROL_ONLY") == "1"
+	if keepLiveSessions && stateFile == "" {
+		return nil, nil, errors.New("standalone Knock control requires KNOCK_STATE_FILE")
+	}
+	if relayPortFile != "" {
+		if !keepLiveSessions || len(operatorToken) < 32 || seen[operatorToken] {
+			return nil, nil, errors.New("relay rotation requires standalone control and a distinct operator token of at least 32 characters")
+		}
+		if _, err := readRelayPort(relayPortFile); err != nil {
+			return nil, nil, err
+		}
+	}
+	sessions, err := loadSessionsAt(stateFile, keepLiveSessions, time.Now().UTC())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -129,7 +147,9 @@ func Listen() (net.Listener, *http.Server, error) {
 	}
 	control := &api{
 		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales, aliases: aliases, uuids: uuids,
-		sshHost: host, now: func() time.Time { return time.Now().UTC() },
+		relayPortFile: relayPortFile, keepLiveSessions: keepLiveSessions,
+		operatorToken: operatorToken,
+		sshHost:       host, now: func() time.Time { return time.Now().UTC() },
 	}
 	return listener, &http.Server{
 		TLSConfig: tlsConfig, Handler: control.routes(), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
@@ -140,6 +160,9 @@ func Listen() (net.Listener, *http.Server, error) {
 func (a *api) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+basePath, a.list)
+	if a.relayPortFile != "" {
+		mux.HandleFunc("GET "+basePath+"/relay-status", a.relayStatus)
+	}
 	mux.HandleFunc("POST "+basePath+"/login", a.loginDeveloper)
 	mux.HandleFunc("POST "+basePath+"/logout", a.logoutDeveloper)
 	mux.HandleFunc("GET "+basePath+"/devices", a.previousDevices)
@@ -371,7 +394,7 @@ func (a *api) forgetDevice(w http.ResponseWriter, r *http.Request) {
 			updated[id] = s
 		}
 	}
-	if a.stateFile != "" && writeSessions(a.stateFile, updated) != nil {
+	if a.stateFile != "" && a.persistSessions(updated) != nil {
 		failure(w, http.StatusInternalServerError, "persist_failed")
 		return
 	}
