@@ -1,0 +1,14 @@
+services:
+  knock:
+    image: ${KNOCK_IMAGE:-__KNOCK_IMAGE__}
+    network_mode: host
+    restart: unless-stopped
+    env_file: ./config/knock.env
+    environment:
+      KNOCK_ADMIN_PASSWORD: ${KNOCK_ADMIN_PASSWORD:?Set KNOCK_ADMIN_PASSWORD in the private .env file}
+      KNOCK_FRP_DASHBOARD_PORT: ${KNOCK_FRP_DASHBOARD_PORT:-7500}
+      KNOCK_LISTEN: "${KNOCK_CONTROL_BIND:-0.0.0.0}:${KNOCK_CONTROL_PORT:-28443}"
+    command: ["-c", "/etc/knock/frps.toml"]
+    volumes:
+      - ./config:/etc/knock:ro
+      - ./state:/var/lib/knock

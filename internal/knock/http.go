@@ -86,7 +86,7 @@ func Listen() (net.Listener, *http.Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	login, err := loadDeveloperPasswords(os.Getenv("KNOCK_PASSWORDS_FILE"))
+	login, err := loadDeveloperPasswords(os.Getenv("KNOCK_PASSWORDS_FILE"), os.Getenv("KNOCK_ADMIN_PASSWORD"))
 	if err != nil {
 		return nil, nil, err
 	}

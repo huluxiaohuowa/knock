@@ -1,0 +1,5 @@
+bindPort = 7101
+allowPorts = [{ start = 33000, end = 38000 }]
+auth.method = "token"
+auth.token = REPLACE_WITH_YOUR_QUOTED_FRP_TOKEN
+transport.tls.force = true

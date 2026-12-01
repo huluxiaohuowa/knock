@@ -1,0 +1,4 @@
+FROM scratch
+COPY frps /usr/bin/frps
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ENTRYPOINT ["/usr/bin/frps"]

@@ -25,17 +25,26 @@ type developerLogin struct {
 	sessions  map[string]loginSession
 }
 
-func loadDeveloperPasswords(path string) (*developerLogin, error) {
-	if path == "" {
+func loadDeveloperPasswords(path, adminPassword string) (*developerLogin, error) {
+	if path == "" && adminPassword == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, errors.New("cannot read the Knock developer password file")
+	values := make(map[string]string)
+	if path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, errors.New("cannot read the Knock developer password file")
+		}
+		if json.Unmarshal(raw, &values) != nil || len(values) == 0 {
+			return nil, errors.New("invalid Knock developer password file")
+		}
 	}
-	var values map[string]string
-	if json.Unmarshal(raw, &values) != nil || len(values) == 0 {
-		return nil, errors.New("invalid Knock developer password file")
+	if adminPassword != "" {
+		hash, err := bcrypt.GenerateFromPassword([]byte(adminPassword), bcrypt.DefaultCost)
+		if err != nil {
+			return nil, errors.New("invalid KNOCK_ADMIN_PASSWORD")
+		}
+		values["admin"] = string(hash)
 	}
 	for id, hash := range values {
 		cost, err := bcrypt.Cost([]byte(hash))

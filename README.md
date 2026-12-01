@@ -43,28 +43,128 @@ Password sign-in survives refreshing the current browser tab for the lifetime of
 
 Supported devices are sorted by the most recent successful connection. Drag the sidebar’s right edge to resize it. In session history, choose **Offer support to this device** to target the same device. The console indicates when VOS has read an offer.
 
-## Install and operate
+## Docker Compose deployment
 
-1. Download the Linux AMD64 or ARM64 archive and verify it against
-   `SHA256SUMS` on the same release.
-2. Run the included `frps -c frps.toml`. Existing relay configuration,
-   clients and the original dashboard continue to work.
-3. Configure the optional support listener, TLS files and device/developer
-   identities. This setup supports an IP certificate as well as a domain
-   certificate. Put password hashes and bearer tokens in protected
-   deployment files. See the [operator and API reference](KNOCK.md).
-4. Open the **Remote support** page, sign in with an individual account,
-   and choose an unclaimed request or a device in your own support history.
+Download the archive for your Linux architecture from
+[GitHub Releases](https://github.com/huluxiaohuowa/knock/releases/latest),
+verify it against that release’s `SHA256SUMS`, and extract it. Compose points
+to the architecture-specific image in
+`swr.cn-east-3.myhuaweicloud.com/huluxiaohuowa/knock` with a
+`<version>-amd64` or `<version>-arm64` tag. If the image requires
+authentication, sign in to SWR with an account that can pull it.
+
+### Prepare the configuration
+
+From the extracted directory, prepare the files under `config/`.
+
+```bash
+umask 077
+mkdir -p state
+cp -n config/knock.env.example config/knock.env
+cp -n .env.example .env
+```
+
+- Set `KNOCK_SSH_HOST` in `knock.env` to a hostname or IP developers can
+  reach. Install the matching `tls.crt` and `tls.key`. The console is at
+  `https://<host>:28443/support/`.
+- Create `devices.json` as an object mapping device IDs to distinct tokens
+  of at least 32 characters, such as `{"device-1":"<unique-device-token>"}`.
+  Use `KNOCK_DEVELOPERS_FILE` or `KNOCK_PASSWORDS_FILE` for developer accounts.
+- Set `KNOCK_ADMIN_PASSWORD` in the private `.env` file for the `admin`
+  account on both interfaces. Set `KNOCK_FRP_DASHBOARD_PORT` and
+  `KNOCK_CONTROL_PORT` there to change their defaults of 7500 and 28443.
+  The release ships an empty password field.
+- Put the FRP token already configured on the devices in each relay's TOML.
+  Compose mounts `config/` read-only and persists data in `state/`.
+  Configuration, TLS keys, and session data stay on the deployment host.
+
+### Choose a deployment layout
+
+**Use the dual-relay layout below for uninterrupted upgrades.** To run a
+single container on a deployment that can tolerate downtime, copy
+`config/frps.toml.example` to `config/frps.toml`, fill it in, and start it
+as follows. Existing FRP installations can keep their TOML, ports, and tokens.
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose logs knock
+```
+
+For a native installation, run the archive’s `./frps -c frps.toml`.
 
 ## Upgrade without interrupting support
 
-With [separate control and relay processes](KNOCK.md#rolling-relay-upgrades),
-start the new relay alongside the old one and switch only new approvals to it.
-Existing SSH and VOS channels stay on their original relay, including after a
-short reconnect. Retire the old relay after the operator status confirms it
-has no active sessions.
+### Rolling upgrades with Docker
 
-An existing all-in-one installation needs this one-time migration:
+With the dual-relay layout in 0.1.12 and later, active SSH and VOS channels
+stay up during a relay upgrade. Use V-Knock 0.0.12 or later for managed
+relay selection. Devices with an explicit advanced override keep that relay
+configuration. Run ordinary FRP traffic separately on its current relay
+with its own ports.
+
+For ordinary FRP, keep the existing separate container, or configure
+`config/legacy-frps.toml` and start it with
+`docker compose -f compose.rolling.yml up -d legacy-frp`. Its dashboard
+uses `KNOCK_FRP_DASHBOARD_PORT`. Leave this service running during support upgrades.
+
+**Start the rolling layout.** Copy both example TOMLs and configure the
+same FRP token and TLS policy. The examples use FRP listener ports 7100
+and 7101 and relay pools 28000–32999 and 33000–38000. Allow the chosen
+listeners and pools through the firewall and keep them separate from other
+services. Set a separate operator token in `knock.env` and run:
+
+```bash
+cp -n config/relay-a.toml.example config/relay-a.toml
+cp -n config/relay-b.toml.example config/relay-b.toml
+# Edit both TOMLs and config/knock.env before starting containers.
+printf '%s\n' 7100 > state/relay-port
+docker compose -f compose.rolling.yml up -d control relay-a
+```
+
+**Upgrade later.** This example assumes `relay-a` is in use and `relay-b`
+is available. Put the new architecture-specific image tag in `.env` in the
+extracted directory. Pull and start only `relay-b`. Verify the new relay
+and its port pool before atomically selecting it for new approvals.
+
+```dotenv
+KNOCK_RELAY_B_IMAGE=swr.cn-east-3.myhuaweicloud.com/huluxiaohuowa/knock:VERSION-amd64
+```
+
+```bash
+docker compose -f compose.rolling.yml pull relay-b
+docker compose -f compose.rolling.yml up -d --no-deps relay-b
+# After validating relay-b, switch new approvals.
+selector=$(mktemp state/.relay-port.XXXXXX)
+printf '%s\n' 7101 > "$selector"
+mv -f "$selector" state/relay-port
+```
+
+Query the control service with your operator token. Check that
+`selected_port` is 7101 and that a new test session can reach both SSH and
+VOS. Existing sessions continue on `relay-a` with their original ports.
+
+```bash
+control_url=https://knock.example.com:28443
+operator_token=$(sed -n 's/^KNOCK_OPERATOR_TOKEN=//p' config/knock.env)
+printf 'header = "Authorization: Bearer %s"\n' "$operator_token" |
+  curl -fsS --config - "$control_url/api/v1/sessions/relay-status"
+unset operator_token
+```
+
+Run `docker compose -f compose.rolling.yml stop relay-a` only after
+`active_by_port` omits the old port `"7100"`. If that relay also has
+sessions with no assigned listener port, wait for `"0"` to disappear.
+Switch the roles of A and B for the next upgrade. To revert new approvals,
+atomically select 7100 again and keep both relays running until each old
+session has finished. Avoid unqualified `up -d` or `down` with active sessions.
+
+Upgrade the control container separately after its active sessions drain,
+with the existing HTTPS address and persistent directory. A rolling relay
+upgrade can leave the control container running on its current image. See
+[control-service upgrades](KNOCK.md#rolling-relay-upgrades).
+
+### Migrate an all-in-one installation
 
 1. Download and check the new release, then run its `frps verify -c frps.toml`
    against your current configuration. Test the new server separately with

@@ -36,20 +36,117 @@ Knock 是自托管的远程协助中继和开发者协助台。配合
 
 历史协助设备按最近成功连接时间倒序排列。侧栏右边缘可拖动调整宽度。在协助历史里点「向此设备发起」可直接向该会话对应设备发出邀请。协助台会显示 VOS 是否已读取邀请。
 
-## 服务端部署
+## Docker Compose 部署
 
-1. 从 GitHub Release 下载对应 Linux 架构的包，用同一 Release 的
-   `SHA256SUMS` 核对文件。
-2. 沿用 `frps -c frps.toml` 启动转发服务。保留现有 FRP TOML 和客户端连接设置。
-3. 为协助台配置独立 HTTPS 入口、设备身份和开发者身份，可以使用 IP 证书。
-   密码哈希和令牌保存在受保护的部署文件中。详细字段见 [部署与 API](KNOCK.md)。
-4. 开发者用个人账号登录「远程协助」，查看待接单列表和自己的历史记录。
+从 [GitHub Releases](https://github.com/huluxiaohuowa/knock/releases/latest)
+下载与你的 Linux 主机架构匹配的包，用同一版本的 `SHA256SUMS` 校验后解压。
+包内的 Compose 已写入对应架构的镜像地址。镜像存放在
+`swr.cn-east-3.myhuaweicloud.com/huluxiaohuowa/knock`，标签为
+`<版本>-amd64` 或 `<版本>-arm64`。需要认证时，先用有拉取权限的账号登录 SWR。
+
+### 准备配置
+
+在解压目录执行以下命令，再填写 `config` 下的文件。
+
+```bash
+umask 077
+mkdir -p state
+cp -n config/knock.env.example config/knock.env
+cp -n .env.example .env
+```
+
+- 把 `knock.env` 中的 `KNOCK_SSH_HOST` 改为开发者可访问的域名或 IP，
+  放入匹配的 `tls.crt` 和 `tls.key`。协助台使用
+  `https://<域名或IP>:28443/support/`。
+- 创建 `devices.json`，内容是设备 ID 到令牌的 JSON 对象，例如
+  `{"device-1":"<各设备独立令牌>"}`。每个令牌至少 32 个字符。
+  也可用 `KNOCK_DEVELOPERS_FILE` 或 `KNOCK_PASSWORDS_FILE` 添加开发者账号。
+- 在私有 `.env` 填写 `KNOCK_ADMIN_PASSWORD`。两个入口都用这个值登录
+  `admin`。`KNOCK_FRP_DASHBOARD_PORT` 默认 7500，`KNOCK_CONTROL_PORT`
+  默认 28443，可在同一文件中修改。发布包只含空密码模板。
+- FRP TOML 中填入设备端已配置的 FRP 令牌。Compose 以只读方式挂载
+  `config/`，状态保存在 `state/`。配置、TLS 私钥和状态留在部署主机。
+
+### 选择部署方式
+
+**需要后续升级不断开已建立的协助时，直接用下文的双中继部署。**
+单容器适用于允许停机的部署。将 `config/frps.toml.example` 复制为
+`config/frps.toml` 并填好配置后，可以这样启动。旧版普通 FRP 可沿用自己的
+TOML、监听端口和令牌。
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose logs knock
+```
+
+也可以直接运行发布包里的 `./frps -c frps.toml`。
 
 ## 升级时保留现有协助
 
-将[协助控制服务和中继分开运行](KNOCK.md#rolling-relay-upgrades)后可滚动升级。新版中继与旧版并行启动，只有新批准的会话使用新版。已批准的会话继续用原中继和原来的 SSH、VOS 端口，短时掉线重连也一样。只有运维状态确认旧中继没有活跃会话后，才停止旧版。
+### 用 Docker Compose 滚动升级
 
-已有的一体部署需要先完成一次迁移：
+从 0.1.12 开始，双中继部署可以在升级中继时保持现有的 SSH 和 VOS 通道。
+设备端需要使用支持受管中继选择的 V-Knock 0.0.12 或更新版本。已有高级中继
+覆盖的设备继续使用它显式配置的入口。普通 FRP 服务独立部署并继续运行，
+其监听端口和映射端口必须与下例分开。
+
+普通 FRP 可以沿用现有独立容器，也可另配 `config/legacy-frps.toml`，再用
+`docker compose -f compose.rolling.yml up -d legacy-frp` 启动。普通 FRP 的
+管理页使用 `KNOCK_FRP_DASHBOARD_PORT`。后续协助升级保持这个容器运行。
+
+**首次启动双中继。** 复制两个 TOML 示例并填入相同的 FRP 令牌和 TLS 设置。
+示例使用中继入口 7100、7101，转发范围 28000–32999、33000–38000。
+按实际部署开放这些端口，选择与现有业务不冲突的端口。给 `knock.env` 中的
+`KNOCK_OPERATOR_TOKEN` 设置独立的运维令牌，然后执行：
+
+```bash
+cp -n config/relay-a.toml.example config/relay-a.toml
+cp -n config/relay-b.toml.example config/relay-b.toml
+# Edit both TOMLs and config/knock.env before starting containers.
+printf '%s\n' 7100 > state/relay-port
+docker compose -f compose.rolling.yml up -d control relay-a
+```
+
+**以后升级。** 以下假设 `relay-a` 正在承载会话，`relay-b` 可用于新版。
+把对应架构的新版镜像写入解压目录的 `.env`。只拉取并启动 `relay-b`，
+确认新版入口与端口范围可转发后，再通过原子替换选择文件把新批准的会话指向它。
+
+```dotenv
+KNOCK_RELAY_B_IMAGE=swr.cn-east-3.myhuaweicloud.com/huluxiaohuowa/knock:VERSION-amd64
+```
+
+```bash
+docker compose -f compose.rolling.yml pull relay-b
+docker compose -f compose.rolling.yml up -d --no-deps relay-b
+# After validating relay-b, switch new approvals.
+selector=$(mktemp state/.relay-port.XXXXXX)
+printf '%s\n' 7101 > "$selector"
+mv -f "$selector" state/relay-port
+```
+
+用运维令牌读取协助控制的全局状态。确认 `selected_port` 为 7101，且
+新建测试会话的 SSH 和 VOS 都能连接。旧会话仍通过 `relay-a`，保持原来的端口。
+
+```bash
+control_url=https://knock.example.com:28443
+operator_token=$(sed -n 's/^KNOCK_OPERATOR_TOKEN=//p' config/knock.env)
+printf 'header = "Authorization: Bearer %s"\n' "$operator_token" |
+  curl -fsS --config - "$control_url/api/v1/sessions/relay-status"
+unset operator_token
+```
+
+只有 `active_by_port` 中没有旧中继的 `"7100"` 时，才运行
+`docker compose -f compose.rolling.yml stop relay-a`。如果旧中继也曾承载未记录
+中继端口的会话，还要等 `"0"` 消失。下一次升级交换 A 和 B。要回滚新会话，
+把选择文件原子切回 7100，两边都保留到各自会话结束。调试期间可以查看目标
+容器的日志；有活跃会话时，避免执行不指定服务的 `up -d` 或 `down`。
+
+升级控制服务是独立步骤，可以等会话自然排空后再更新 `control`，保持 HTTPS
+地址和持久化目录。中继滚动升级期间无需更新 `control`。详见
+[滚动升级与控制服务](KNOCK.md#rolling-relay-upgrades)。
+
+### 从一体部署迁移
 
 1. 下载并校验新版，用新版的 `frps verify -c frps.toml` 检查当前配置。用独立的监听地址、测试设备和状态目录验证新版，确认 SSH 和 VOS 两条通道都可用。
 2. 在现有 HTTPS 入口临时拦截[排空步骤](KNOCK.md#draining-before-an-upgrade)所列的会话创建和批准接口。旧中继继续运行，保留转发端口和心跳。等正在处理的批准请求返回，再等所有 `approved` 和 `ready` 会话自然结束或到期。

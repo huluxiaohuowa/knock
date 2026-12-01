@@ -2,7 +2,7 @@ name: Knock server release
 
 on:
   push:
-    tags: ['knock-v*']
+    tags: ['knock-v*', 'v[0-9]+.[0-9]+.[0-9]+']
   schedule:
     - cron: '17 2 1 * *'
   workflow_dispatch:
@@ -17,6 +17,27 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-tags: true
+      - name: Identify release
+        id: release
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#knock-}"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            if [[ "$GITHUB_REF_NAME" == "$tag" ]]; then
+              subject=$(git for-each-ref --format '%(contents:subject)' "refs/tags/$tag")
+              if [[ "$subject" != "Knock Server release $tag" ]]; then
+                echo "publish=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "version=snapshot-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version-file: go.mod
@@ -29,25 +50,48 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build --workspace frps
       - name: Test and build Linux server binaries
+        if: steps.release.outputs.version != ''
         shell: bash
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          PUBLISH: ${{ steps.release.outputs.publish }}
+          SWR_DOCKER_AUTH: ${{ secrets.SWR_DOCKER_AUTH }}
         run: |
           go test ./internal/knock ./server/ports
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version="${GITHUB_REF_NAME#knock-v}"
-          else
-            version="snapshot-${GITHUB_SHA:0:12}"
+          registry=swr.cn-east-3.myhuaweicloud.com
+          if [[ "$PUBLISH" == true ]]; then
+            test -n "$SWR_DOCKER_AUTH"
+            umask 077
+            export DOCKER_CONFIG="$(mktemp -d)"
+            trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+            printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$registry" "$SWR_DOCKER_AUTH" > "$DOCKER_CONFIG/config.json"
           fi
-          mkdir -p release stage
+          mkdir -p release image
+          cp /etc/ssl/certs/ca-certificates.crt image/
           for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags frps -ldflags '-s -w' -o stage/frps ./cmd/frps
-            cp LICENSE KNOCK.md stage/
-            tar -czf "release/knock_${version}_linux_${arch}.tar.gz" -C stage .
+            stage="stage/$arch"
+            mkdir -p "$stage"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags frps -ldflags '-s -w' -o "$stage/frps" ./cmd/frps
+            image="knock-frps:$VERSION-$arch"
+            if [[ "$PUBLISH" == true ]]; then
+              image="$registry/huluxiaohuowa/knock:$VERSION-$arch"
+              cp "$stage/frps" image/
+              docker buildx build --load --provenance=false --sbom=false --platform "linux/$arch" \
+                --file dockerfiles/Dockerfile-for-release --tag "$image" image/
+              docker push "$image"
+              docker manifest inspect "$image" >/dev/null
+            fi
+            cp LICENSE KNOCK.md README.md README_zh.md "$stage/"
+            cp -R deploy/. "$stage/"
+            cp dockerfiles/Dockerfile-for-release "$stage/Dockerfile"
+            sed -i "s|__KNOCK_IMAGE__|$image|g" "$stage"/compose*.yml
+            tar -czf "release/knock_${VERSION}_linux_${arch}.tar.gz" -C "$stage" .
           done
           (cd release && sha256sum *.tar.gz > SHA256SUMS)
       - name: Publish the tagged release
-        if: github.ref_type == 'tag'
+        if: steps.release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" release/* \
-            --verify-tag --title "Knock ${GITHUB_REF_NAME#knock-}" --generate-notes
+            --verify-tag --title "${GITHUB_REF_NAME#knock-}" --generate-notes --latest

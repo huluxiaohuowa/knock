@@ -1,0 +1,36 @@
+x-relay: &relay
+  network_mode: host
+  restart: unless-stopped
+  volumes:
+    - ./config:/etc/knock:ro
+
+services:
+  control:
+    image: ${KNOCK_CONTROL_IMAGE:-__KNOCK_IMAGE__}
+    network_mode: host
+    restart: unless-stopped
+    env_file: ./config/knock.env
+    environment:
+      KNOCK_ADMIN_PASSWORD: ${KNOCK_ADMIN_PASSWORD:?Set KNOCK_ADMIN_PASSWORD in the private .env file}
+      KNOCK_LISTEN: "${KNOCK_CONTROL_BIND:-0.0.0.0}:${KNOCK_CONTROL_PORT:-28443}"
+      KNOCK_CONTROL_ONLY: "1"
+      KNOCK_RELAY_PORT_FILE: /var/lib/knock/relay-port
+    volumes:
+      - ./config:/etc/knock:ro
+      - ./state:/var/lib/knock
+  relay-a:
+    <<: *relay
+    image: ${KNOCK_RELAY_A_IMAGE:-__KNOCK_IMAGE__}
+    command: ["-c", "/etc/knock/relay-a.toml"]
+  relay-b:
+    <<: *relay
+    image: ${KNOCK_RELAY_B_IMAGE:-__KNOCK_IMAGE__}
+    command: ["-c", "/etc/knock/relay-b.toml"]
+  legacy-frp:
+    <<: *relay
+    profiles: ["frp"]
+    image: ${KNOCK_LEGACY_IMAGE:-__KNOCK_IMAGE__}
+    environment:
+      KNOCK_ADMIN_PASSWORD: ${KNOCK_ADMIN_PASSWORD:?Set KNOCK_ADMIN_PASSWORD in the private .env file}
+      KNOCK_FRP_DASHBOARD_PORT: ${KNOCK_FRP_DASHBOARD_PORT:-7500}
+    command: ["-c", "/etc/knock/legacy-frps.toml"]

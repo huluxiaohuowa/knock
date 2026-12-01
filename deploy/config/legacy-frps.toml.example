@@ -1,0 +1,10 @@
+bindPort = 7000
+# Include only the ports your ordinary FRP clients use, outside the support pools.
+allowPorts = [{ start = 20000, end = 20999 }]
+auth.method = "token"
+auth.token = REPLACE_WITH_YOUR_QUOTED_FRP_TOKEN
+transport.tls.force = true
+webServer.addr = "0.0.0.0"
+webServer.port = {{ .Envs.KNOCK_FRP_DASHBOARD_PORT }}
+webServer.user = "admin"
+webServer.password = {{ printf "%q" .Envs.KNOCK_ADMIN_PASSWORD }}

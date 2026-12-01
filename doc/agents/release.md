@@ -1,124 +1,30 @@
-# Release Process
+# Knock server release
 
-## 1. Update Release Notes
+Run the release helper from a clean checkout of `origin/main` after
+testing and pushing the server changes.
 
-Edit `Release.md` in the project root with the changes for this version:
+| Command | Version |
+| --- | --- |
+| `./hack/release-knock.sh` | Increment patch |
+| `./hack/release-knock.sh patch --dry-run` | Print the next patch version |
+| `./hack/release-knock.sh minor` | Increment minor and reset patch |
+| `./hack/release-knock.sh major` | Increment major and reset minor and patch |
 
-```markdown
-## Features
-* ...
+Patch and minor components run from 0 to 999. After 999, the next
+increment advances the next component and resets the lower component
+to zero. For example, `v0.1.999` advances to `v0.2.0` and `v0.999.999`
+advances to `v1.0.0`.
 
-## Improvements
-* ...
+The helper pushes an annotated `vX.Y.Z` tag with the subject
+`Knock Server release vX.Y.Z`. This distinguishes new Knock tags from
+inherited upstream FRP tags. Historical `knock-vX.Y.Z` tags remain valid.
+The workflow publishes Linux AMD64 and ARM64 images through the
+`SWR_DOCKER_AUTH` repository secret. It packages the same binaries with
+architecture-specific Compose files, publishes the archives with their
+SHA-256 checksums and marks the `vX.Y.Z` release as Latest.
+Schedule and manual workflow runs on a branch build snapshots. To
+publish, run the helper or trigger the workflow with a Knock tag.
 
-## Fixes
-* ...
-```
-
-This file is used by GoReleaser as the GitHub Release body.
-
-## 2. Bump Version
-
-Update the version string in `pkg/util/version/version.go`:
-
-```go
-var version = "0.X.0"
-```
-
-Commit and push to `dev`:
-
-```bash
-git add pkg/util/version/version.go Release.md
-git commit -m "bump version to vX.Y.Z"
-git push origin dev
-```
-
-## 3. Pre-release Validation
-
-Run the standard e2e suite locally:
-
-```bash
-make e2e
-```
-
-For releases that touch compatibility-sensitive areas such as login, control
-connections, work connections, visitors, transport, or wire protocol handling,
-also run the manual compatibility e2e suite:
-
-```bash
-make e2e-compatibility
-make e2e-compatibility-floor
-```
-
-`make e2e-compatibility` builds the current `frps` and `frpc`, resolves the
-recent stable release baselines from GitHub, downloads or reuses their binaries,
-and tests current binaries against those historical releases. The default number
-of recent baselines is controlled by `FRP_COMPAT_BASELINE_COUNT` in the
-`Makefile`.
-
-Downloaded release binaries are cached under:
-
-```text
-.cache/e2e-compat/<version>/<os>_<arch>/
-```
-
-For a release validation run that must be exactly reproducible, pass an explicit
-baseline matrix instead of using the floating recent-release list:
-
-```bash
-FRP_COMPAT_BASELINE_VERSIONS="0.X.0 0.Y.0" make e2e-compatibility
-```
-
-Use `make e2e-compatibility-smoke` for a quick single-baseline check while
-iterating locally. If GitHub release metadata requests are rate-limited, set
-`GITHUB_TOKEN` or use `FRP_COMPAT_BASELINE_VERSIONS`.
-
-The compatibility floor is a support-policy decision, not a value that should
-change every release. Update `FRP_COMPAT_FLOOR_VERSION` only when the declared
-compatibility window changes.
-
-## 4. Merge dev → master
-
-Create a PR from `dev` to `master`:
-
-```bash
-gh pr create --base master --head dev --title "bump version"
-```
-
-Wait for CI to pass, then merge using **merge commit** (not squash).
-
-## 5. Tag the Release
-
-```bash
-git checkout master
-git pull origin master
-git tag -a vX.Y.Z -m "bump version"
-git push origin vX.Y.Z
-```
-
-## 6. Trigger GoReleaser
-
-Manually trigger the `goreleaser` workflow in GitHub Actions:
-
-```bash
-gh workflow run goreleaser --ref master
-```
-
-GoReleaser will:
-1. Run `package.sh` to cross-compile all platforms and create archives
-2. Create a GitHub Release with all packages, using `Release.md` as release notes
-
-## Key Files
-
-| File | Purpose |
-|------|---------|
-| `pkg/util/version/version.go` | Version string |
-| `Release.md` | Release notes (read by GoReleaser) |
-| `.goreleaser.yml` | GoReleaser config |
-| `package.sh` | Cross-compile and packaging script |
-| `.github/workflows/goreleaser.yml` | GitHub Actions workflow (manual trigger) |
-
-## Versioning
-
-- Minor release: `v0.X.0`
-- Patch release: `v0.X.Y` (e.g., `v0.62.1`)
+Verify both published archives and their checksums before deploying.
+Follow the [rolling Docker update procedure](../../README.md#rolling-upgrades-with-docker)
+and the production authorization rules in [AGENTS.md](../../AGENTS.md).

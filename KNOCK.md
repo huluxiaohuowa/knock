@@ -1,16 +1,14 @@
 # Knock remote support
 
 Knock embeds the support API in FRP v0.72.0. The existing `frps -c frps.toml`
-command and TOML remain valid. Existing FRP client traffic stays on its
-current listener. Set `KNOCK_LISTEN=127.0.0.1:9086` and supply distinct private
-`KNOCK_DEVICE_TOKEN` and `KNOCK_DEVELOPER_TOKEN` values, each at least 32
-characters. Set `KNOCK_SSH_HOST` to the hostname or IP reachable by developers
-to enable the SSH workflow. The API listener must bind to a loopback IP.
+command and TOML remain valid. See the [Docker Compose deployment](README.md#docker-compose-deployment)
+for a release setup. Set `KNOCK_LISTEN` to an IP and port. For HTTPS,
+set `KNOCK_TLS_CERT_FILE` and `KNOCK_TLS_KEY_FILE` and open `/support/`.
+The HTTP-only API can listen on loopback. Set `KNOCK_SSH_HOST` to the
+hostname or IP that developers use to reach the relay. The original FRP
+dashboard uses its own `webServer` settings in the FRP TOML.
 
-Place the existing dashboard and the Knock API behind the same HTTPS
-reverse proxy. Route `/api/v1/sessions` and its subpaths to the Knock listener
-and preserve bearer authentication. Developers open `/static/#/support`, authenticate
-with the developer token, and see pending requests automatically. They can
+Developers authenticate to the Knock console to see pending requests. They can
 claim a customer request with an Ed25519 public key or request support access
 with a proposed duration. Paste the public key or choose its `.pub` file.
 The ready session shows the relay hostname, SSH port, username, copyable SSH
@@ -20,7 +18,8 @@ channel. Provide private JSON maps from device or developer IDs to distinct bear
 tokens with `KNOCK_DEVICES_FILE` and `KNOCK_DEVELOPERS_FILE`. The earlier
 single-pair environment variables remain available for local development.
 `KNOCK_STATE_FILE` stores the session history on a private writable volume.
-Run one control service per state file. Ready sessions are revoked on restart.
+Run one control service per state file. An all-in-one restart revokes ready
+sessions. See the standalone control procedure below for rolling deployments.
 
 The developer sidebar lists previously supported devices. To remove one, call
 `DELETE /api/v1/sessions/devices/{id}` using your developer Bearer token and
