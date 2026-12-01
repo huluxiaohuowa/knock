@@ -60,6 +60,8 @@ are rejected.
 | --- | --- | --- | --- |
 | GET | empty | Device or developer | 200, array of visible sessions, newest first |
 | GET | `/devices` | Developer | 200, array of previously supported device IDs for this developer |
+| GET | `/device-aliases` | Developer | 200, JSON object mapping previously supported device IDs to this developer’s saved nicknames, or `{}` |
+| PUT | `/devices/{id}/alias` | Developer | JSON `{"alias":"Workshop"}`; up to 48 printable characters after trimming. Empty string removes the nickname. 204 on success |
 | POST | `/start-ssh` | Device | `duration_minutes` positive integer, 201 `pending`; the request is claimable for 30 minutes |
 | POST | `/{id}/request-ssh` | Developer | `public_key` single plain OpenSSH Ed25519 key line, 200 `approved` for a customer request and starts its work duration |
 | POST | `/offer-ssh` | Developer | `device_id` of a previously supported device, `public_key`, positive integer `duration_minutes`; 201 `requested`; 30 minutes to respond |
@@ -84,6 +86,18 @@ New SSH sessions include `initiator` (`customer` or `developer`) and integer
 `ssh_public_key` and `ssh_key_fingerprint`. Only the developer sees the
 `ssh` object (`host`, `port`, `user`) and `web_url` while ready. Device accounts only see their own device.
 Developer accounts see the open unclaimed queue and their own sessions.
+The developer console allows renaming a device after a support session has
+reached ready and ended. Nicknames are private to the signed-in developer and
+follow the enrolled device ID. They are stored in
+`<KNOCK_STATE_FILE>.device-aliases.json` when state persistence is configured.
+The nickname routes use the same developer bearer token as the device list.
+The setter requires a string `alias` and rejects a malformed body or invalid
+nickname with 400 `invalid_alias`. An unregistered or ineligible device returns
+404 `not_found`. A storage failure returns 500 `persist_failed`.
+A normal client update preserves the device ID when it continues to use its
+existing enrollment. After a reboot, reinject the original device credential
+to preserve that ID.
+
 A developer can offer support only after a previous session on that device
 reached ready and ended. Each developer has a separate session and key.
 A device may optionally report a custom relay host, which must be an IP

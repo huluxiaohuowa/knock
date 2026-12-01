@@ -222,3 +222,59 @@ func TestReportedSSHAccounts(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceAliasIsPrivateAndPersists(t *testing.T) {
+	now := time.Now()
+	stateFile := filepath.Join(t.TempDir(), "sessions.json")
+	a := &api{
+		developers: map[string]string{"alice": "alice-token", "bob": "bob-token", "other": "other-token"},
+		devices:    map[string]string{"node": "node-token"},
+		sessions: map[string]session{
+			"alice-history": {DeviceID: "node", DeveloperID: "alice", State: "ended", ReadyAt: &now},
+			"bob-history":   {DeviceID: "node", DeveloperID: "bob", State: "ended", ReadyAt: &now},
+		},
+		stateFile: stateFile,
+		now:       func() time.Time { return now },
+	}
+	handler := a.routes()
+	request := func(method, route, token, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, basePath+route, bytes.NewBufferString(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, route, w.Code, status, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	const route = "/devices/node/alias"
+	request(http.MethodPut, route, "node-token", `{"alias":"工作站"}`, 401)
+	request(http.MethodPut, route, "other-token", `{"alias":"工作站"}`, 404)
+	request(http.MethodPut, route, "alice-token", `{"alias":null}`, 400)
+	request(http.MethodPut, route, "alice-token", `{"alias":"a\nb"}`, 400)
+	request(http.MethodPut, route, "alice-token", `{"alias":"  工作站  "}`, 204)
+	request(http.MethodPut, route, "bob-token", `{"alias":"Lab"}`, 204)
+	saved, err := loadDeviceAliases(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.aliases = saved
+	if got := request(http.MethodGet, "/device-aliases", "alice-token", "", 200); got != "{\"node\":\"工作站\"}\n" {
+		t.Fatalf("wrong saved alias: %s", got)
+	}
+	if got := request(http.MethodGet, "/device-aliases", "bob-token", "", 200); got != "{\"node\":\"Lab\"}\n" {
+		t.Fatalf("alias was shared across accounts: %s", got)
+	}
+	if got := request(http.MethodGet, "/devices", "alice-token", "", 200); got != "[\"node\"]\n" {
+		t.Fatalf("device ID changed: %s", got)
+	}
+	request(http.MethodPut, route, "alice-token", `{"alias":""}`, 204)
+	if got := request(http.MethodGet, "/device-aliases", "alice-token", "", 200); got != "{}\n" {
+		t.Fatalf("alias was not cleared: %s", got)
+	}
+	request(http.MethodDelete, "/devices/node", "bob-token", "", 204)
+	if got := request(http.MethodGet, "/device-aliases", "bob-token", "", 200); got != "{}\n" {
+		t.Fatalf("alias for a forgotten device is visible: %s", got)
+	}
+}
