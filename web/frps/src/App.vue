@@ -22,7 +22,7 @@
         <div class="header-controls">
           <a
             class="github-link"
-            href="https://github.com/fatedier/frp"
+            href="https://github.com/huluxiaohuowa/knock"
             target="_blank"
             aria-label="GitHub"
           >
