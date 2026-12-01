@@ -16,12 +16,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/fatedier/frp/internal/knock"
 	"github.com/fatedier/frp/pkg/config"
 	v1 "github.com/fatedier/frp/pkg/config/v1"
 	"github.com/fatedier/frp/pkg/config/v1/validation"
@@ -108,7 +111,7 @@ func Execute() {
 	}
 }
 
-func runServer(cfg *v1.ServerConfig) (err error) {
+func runServer(cfg *v1.ServerConfig) error {
 	log.InitLogger(cfg.Log.To, cfg.Log.Level, int(cfg.Log.MaxDays), cfg.Log.DisablePrintColor)
 
 	if cfgFile != "" {
@@ -121,7 +124,20 @@ func runServer(cfg *v1.ServerConfig) (err error) {
 	if err != nil {
 		return err
 	}
+	listener, control, err := knock.Listen()
+	if err != nil {
+		log.Errorf("Knock API unavailable: %v", err)
+	}
+	if control != nil {
+		defer listener.Close()
+		defer control.Close()
+		go func() {
+			if err := control.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Errorf("Knock API stopped: %v", err)
+			}
+		}()
+	}
 	log.Infof("frps started successfully")
 	svr.Run(context.Background())
-	return
+	return nil
 }
