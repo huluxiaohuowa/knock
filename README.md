@@ -10,8 +10,8 @@ of [V-Knock](https://github.com/ictrektech/v-knock).
 
 ## Screenshot
 
-![Developer console showing the request queue and a ready connection. Demo identifiers and addresses are shown.](docs/screenshots/server-en.png)
-Developer console showing the request queue and a ready connection. Demo identifiers and addresses are shown.
+![Developer console with customer requests and open sessions in the workspace, and history in the sidebar. The screenshot uses test data.](docs/screenshots/server-en.png)
+Developer console with customer requests and open sessions in the workspace, and history in the sidebar. The screenshot uses test data.
 
 ## How support works
 
