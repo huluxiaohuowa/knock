@@ -60,6 +60,8 @@ are rejected.
 | --- | --- | --- | --- |
 | GET | empty | Device or developer | 200, array of visible sessions, newest first |
 | GET | `/devices` | Developer | 200, array of previously supported device IDs for this developer |
+| GET | `/device-uuids` | Developer | 200, JSON object mapping visible enrollment IDs to device UUIDs, or `{}` |
+| PUT | `/device-identity` | Device | JSON `{"uuid":"03dd382c-826d-4d14-9607-6a95d0b9e91b"}`; canonical version-4 UUID. 204 on success |
 | GET | `/device-aliases` | Developer | 200, JSON object mapping previously supported device IDs to this developer’s saved nicknames, or `{}` |
 | PUT | `/devices/{id}/alias` | Developer | JSON `{"alias":"Workshop"}`; up to 48 printable characters after trimming. Empty string removes the nickname. 204 on success |
 | POST | `/start-ssh` | Device | `duration_minutes` positive integer, 201 `pending`; the request is claimable for 30 minutes |
@@ -94,9 +96,13 @@ The nickname routes use the same developer bearer token as the device list.
 The setter requires a string `alias` and rejects a malformed body or invalid
 nickname with 400 `invalid_alias`. An unregistered or ineligible device returns
 404 `not_found`. A storage failure returns 500 `persist_failed`.
-A normal client update preserves the device ID when it continues to use its
-existing enrollment. After a reboot, reinject the original device credential
-to preserve that ID.
+V-Knock generates a version-4 UUID in the VOS app data volume when none is
+present and reports it using its enrolled device token. The UUID is stored
+by internal enrollment ID in `<KNOCK_STATE_FILE>.device-uuids.json`. 400
+`invalid_uuid` rejects malformed UUIDs; 409 `device_uuid_conflict` rejects a
+UUID already bound to another device. The authenticated enrollment still
+owns historical sessions and nicknames when a missing UUID is generated.
+Developers can see UUIDs for sessions they can access.
 
 A developer can offer support only after a previous session on that device
 reached ready and ended. Each developer has a separate session and key.

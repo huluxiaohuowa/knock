@@ -58,6 +58,7 @@ type api struct {
 	login      *developerLogin
 	locales    map[string]string
 	aliases    map[string]map[string]string
+	uuids      map[string]string
 }
 
 func Listen() (net.Listener, *http.Server, error) {
@@ -117,12 +118,16 @@ func Listen() (net.Listener, *http.Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	uuids, err := loadDeviceUUIDs(stateFile)
+	if err != nil {
+		return nil, nil, err
+	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, err
 	}
 	control := &api{
-		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales, aliases: aliases,
+		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales, aliases: aliases, uuids: uuids,
 		sshHost: host, now: func() time.Time { return time.Now().UTC() },
 	}
 	return listener, &http.Server{
@@ -137,6 +142,8 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("POST "+basePath+"/login", a.loginDeveloper)
 	mux.HandleFunc("GET "+basePath+"/devices", a.previousDevices)
 	mux.HandleFunc("GET "+basePath+"/device-aliases", a.listDeviceAliases)
+	mux.HandleFunc("GET "+basePath+"/device-uuids", a.getDeviceUUIDs)
+	mux.HandleFunc("PUT "+basePath+"/device-identity", a.registerDeviceUUID)
 	mux.HandleFunc("PUT "+basePath+"/devices/{id}/alias", a.setDeviceAlias)
 	mux.HandleFunc("GET "+basePath+"/preferences", a.developerPreferences)
 	mux.HandleFunc("PUT "+basePath+"/preferences", a.developerPreferences)

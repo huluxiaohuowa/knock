@@ -278,3 +278,49 @@ func TestDeviceAliasIsPrivateAndPersists(t *testing.T) {
 		t.Fatalf("alias for a forgotten device is visible: %s", got)
 	}
 }
+
+func TestAuthenticatedDeviceUUIDPreservesEnrollment(t *testing.T) {
+	const first = "ea16d772-b872-4ffa-8190-697311041f3e"
+	const next = "03dd382c-826d-4d14-9607-6a95d0b9e91b"
+	now := time.Now()
+	a := &api{
+		devices:    map[string]string{"existing": "first-device", "second": "second-device"},
+		developers: map[string]string{"alice": "developer-token"},
+		sessions: map[string]session{
+			"history": {DeviceID: "existing", DeveloperID: "alice", State: "ended", ReadyAt: &now},
+		},
+		aliases:   map[string]map[string]string{"alice": {"existing": "Workshop"}},
+		stateFile: filepath.Join(t.TempDir(), "sessions.json"),
+		now:       func() time.Time { return now },
+	}
+	h := a.routes()
+	do := func(method, suffix, token, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, basePath+suffix, bytes.NewBufferString(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: got %d want %d: %s", suffix, w.Code, status, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	const identityRoute = "/device-identity"
+	do(http.MethodPut, identityRoute, "developer-token", `{"uuid":"`+first+`"}`, 401)
+	do(http.MethodPut, identityRoute, "first-device", `{"uuid":"invalid"}`, 400)
+	do(http.MethodPut, identityRoute, "first-device", `{"uuid":"`+first+`"}`, 204)
+	do(http.MethodPut, identityRoute, "second-device", `{"uuid":"`+first+`"}`, 409)
+	do(http.MethodPut, identityRoute, "first-device", `{"uuid":"`+next+`"}`, 204)
+	uuids, err := loadDeviceUUIDs(a.stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.uuids = uuids
+	do(http.MethodPost, "/start-ssh", "first-device", `{"duration_minutes":5}`, 201)
+	if got := do(http.MethodGet, "/device-uuids", "developer-token", "", 200); got != "{\"existing\":\""+next+"\"}\n" {
+		t.Fatal(got)
+	}
+	if got := do(http.MethodGet, "/device-aliases", "developer-token", "", 200); got != "{\"existing\":\"Workshop\"}\n" {
+		t.Fatal(got)
+	}
+}

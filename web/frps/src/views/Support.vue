@@ -21,14 +21,18 @@ const sessions = ref<Session[]>([])
 const selected = ref('')
 const devices = ref<string[]>([])
 const deviceAliases = ref<Record<string, string>>({})
+const deviceUUIDs = ref<Record<string, string>>({})
 const editingDevice = ref('')
 const aliasDraft = ref('')
 const aliasError = ref('')
 function deviceAlias(id: string) {
   return Object.prototype.hasOwnProperty.call(deviceAliases.value, id) ? deviceAliases.value[id] : ''
 }
+function deviceId(id: string) {
+  return Object.prototype.hasOwnProperty.call(deviceUUIDs.value, id) ? deviceUUIDs.value[id] : id
+}
 function deviceLabel(id: string) {
-  return deviceAlias(id) || id
+  return deviceAlias(id) || deviceId(id)
 }
 const device = ref('')
 const session = computed(() => sessions.value.find(item => item.id === selected.value && belongsToActiveQueue(item)))
@@ -101,13 +105,15 @@ async function refresh() {
   if (!token.value || loading.value) return
   loading.value = true
   try {
-    const [next, knownDevices, aliases] = await Promise.all([
+    const [next, knownDevices, aliases, uuids] = await Promise.all([
       api<Session[]>(), api<string[]>('/devices'), api<Record<string, string>>('/device-aliases'),
+      api<Record<string, string>>('/device-uuids'),
     ])
     const initial = !sessions.value.length && !selected.value
     sessions.value = next
     devices.value = knownDevices
     deviceAliases.value = aliases
+    deviceUUIDs.value = uuids
     if (editingDevice.value && !knownDevices.includes(editingDevice.value)) editingDevice.value = ''
     if (initial || (selected.value && !next.some(item => item.id === selected.value && belongsToActiveQueue(item)))) {
       selected.value = pending.value[0]?.id ?? openSessions.value[0]?.id ?? ''
@@ -119,6 +125,7 @@ async function refresh() {
     sessions.value = []
     devices.value = []
     deviceAliases.value = {}
+    deviceUUIDs.value = {}
     error.value = String(cause)
   } finally {
     loading.value = false
@@ -333,8 +340,9 @@ onUnmounted(() => clearInterval(clock))
         <p v-if="!availableDevices.length">{{ t('No devices yet.', '暂无设备。') }}</p>
         <div v-for="id in availableDevices" :key="id">
           <div class="device-row">
-            <button type="button" class="device-select" :title="id" :aria-pressed="device === id" @click="selectDevice(id)">
+            <button type="button" class="device-select" :title="deviceId(id)" :aria-pressed="device === id" @click="selectDevice(id)">
               {{ deviceLabel(id) }}
+              <small v-if="deviceAlias(id)">{{ deviceId(id) }}</small>
             </button>
             <button type="button" class="device-rename" :disabled="loading" :aria-label="t('Rename device', '给设备改名') + ' ' + deviceLabel(id)"
               @click="editDeviceAlias(id)">{{ t('Rename', '改名') }}</button>
@@ -398,7 +406,7 @@ onUnmounted(() => clearInterval(clock))
         <div v-else class="queue-list">
           <button v-for="item in pending" :key="item.id" type="button" class="queue-item request-item"
             :aria-pressed="selected === item.id" @click="selected = item.id">
-            <strong :title="item.device_id">{{ deviceLabel(item.device_id) }}</strong>
+            <strong :title="deviceId(item.device_id)">{{ deviceLabel(item.device_id) }}</strong>
             <span class="item-code">{{ item.pairing_code }}</span>
             <span>{{ formatDuration(item.duration_minutes || 30) }}</span>
             <span>{{ t('Claim by', '接单截止') }} {{ new Date(item.expires_at).toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'}) }}</span>
@@ -414,7 +422,7 @@ onUnmounted(() => clearInterval(clock))
         <div v-else class="queue-list">
           <button v-for="item in openSessions" :key="item.id" type="button" class="queue-item request-item"
             :aria-pressed="selected === item.id" @click="selected = item.id">
-            <strong :title="item.device_id">{{ deviceLabel(item.device_id) }}</strong>
+            <strong :title="deviceId(item.device_id)">{{ deviceLabel(item.device_id) }}</strong>
             <span class="item-code">{{ item.pairing_code }}</span>
             <span>{{ labels[item.state] ?? item.state }}</span>
           </button>
@@ -438,8 +446,9 @@ onUnmounted(() => clearInterval(clock))
         </div>
         <div>
           <dt>{{ t('Device', '设备') }}</dt><dd>{{ deviceLabel(session.device_id) }}</dd>
-          <template v-if="deviceAlias(session.device_id)">
-            <dt>{{ t('Device ID', '设备 ID') }}</dt><dd>{{ session.device_id }}</dd>
+          <template v-if="deviceAlias(session.device_id) || deviceId(session.device_id) !== session.device_id">
+            <dt>{{ deviceId(session.device_id) === session.device_id ? t('Device ID', '设备 ID') : t('Device UUID', '设备 UUID') }}</dt>
+            <dd>{{ deviceId(session.device_id) }}</dd>
           </template>
         </div>
         <div v-if="session.duration_minutes">
@@ -479,7 +488,7 @@ onUnmounted(() => clearInterval(clock))
         <button v-if="!canClaim" type="button" class="language-button" @click="device = ''">{{ t('Close', '关闭') }}</button>
       </div>
 
-      <p v-if="!canClaim && device">{{ t('Device', '设备') }} · <strong :title="device">{{ deviceLabel(device) }}</strong></p>
+      <p v-if="!canClaim && device">{{ t('Device', '设备') }} · <strong :title="deviceId(device)">{{ deviceLabel(device) }}</strong></p>
       <label for="knock-key">{{ t('SSH Ed25519 public key', 'SSH Ed25519 公钥') }}</label>
       <textarea id="knock-key" v-model.trim="publicKey" required rows="3" placeholder="ssh-ed25519 …"></textarea>
       <div class="public-file">
@@ -538,6 +547,7 @@ button:disabled { opacity: .52; cursor: wait; }
 .device-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: stretch; gap: 4px; }
 .device-select, .device-rename, .device-remove { background: transparent; color: var(--text-primary); border-color: transparent; font-size: 13px; }
 .device-select { text-align: left; overflow-wrap: anywhere; padding: 7px 8px; }
+.device-select small { display: block; color: var(--text-secondary); font-size: 10px; font-weight: 400; overflow-wrap: anywhere; }
 .device-select:hover, .device-rename:hover, .device-remove:hover { background: var(--hover-bg); }
 .device-select[aria-pressed=true] { background: var(--hover-bg); font-weight: 650; }
 .device-rename, .device-remove { padding: 5px 7px; }

@@ -35,7 +35,7 @@ Select a previously supported device in the left sidebar to offer support. You c
 
 The language button in the console header switches between English and Simplified Chinese. The signed-in account retains its selection on the server across browsers.
 
-In **Supported devices**, choose **Rename** to assign a nickname of up to 48 characters. Leave it blank to show the device ID again. Nicknames are saved on the server for your developer account and follow the existing device enrollment.
+In **Supported devices**, choose **Rename** to assign a nickname of up to 48 characters. Leave it blank to show the device ID again. Nicknames are saved on the server for your developer account and follow the existing device enrollment. The console displays the device UUID and applies the nickname to later requests from that device.
 
 ## Install and operate
 
