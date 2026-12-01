@@ -4,6 +4,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 interface Session {
   id: string
   pairing_code: string
+  device_id: string
+  developer_id?: string
+  access_started_at?: string
   initiator?: 'customer' | 'developer'
   state: string
   duration_minutes?: number
@@ -15,7 +18,12 @@ interface Session {
 
 const chinese = navigator.language.startsWith('zh')
 const t = (en: string, zh: string) => chinese ? zh : en
-const session = ref<Session>()
+const sessions = ref<Session[]>([])
+const selected = ref('')
+const devices = ref<string[]>([])
+const device = ref('')
+const session = computed(() => sessions.value.find(item => item.id === selected.value))
+const pending = computed(() => sessions.value.filter(item => item.initiator === 'customer' && item.state === 'pending'))
 const credential = ref('')
 const token = ref('')
 const publicKey = ref('')
@@ -25,6 +33,8 @@ const loading = ref(false)
 const now = ref(Date.now())
 const path = '/api/v1/sessions'
 const active = computed(() => ['pending', 'requested', 'approved', 'ready'].includes(session.value?.state ?? ''))
+const history = computed(() => sessions.value.filter(item => !pending.value.some(p => p.id === item.id)))
+const availableDevices = computed(() => devices.value)
 const canClaim = computed(() => session.value?.initiator === 'customer' && session.value.state === 'pending')
 const sshCommand = computed(() => {
   const ssh = session.value?.ssh
@@ -65,11 +75,18 @@ async function refresh() {
   if (!token.value || loading.value) return
   loading.value = true
   try {
-    session.value = (await api<Session[]>())[0]
+    const [next, knownDevices] = await Promise.all([api<Session[]>(), api<string[]>('/devices')])
+    sessions.value = next
+    devices.value = knownDevices
+    if (!next.some(item => item.id === selected.value)) {
+      selected.value = pending.value[0]?.id ?? next[0]?.id ?? ''
+    }
+    if (!availableDevices.value.includes(device.value)) device.value = availableDevices.value[0] ?? ''
     now.value = Date.now()
     error.value = ''
   } catch (cause) {
-    session.value = undefined
+    sessions.value = []
+    devices.value = []
     error.value = String(cause)
   } finally {
     loading.value = false
@@ -113,8 +130,10 @@ async function requestSupport() {
     const suffix = canClaim.value ? `/${session.value?.id}/request-ssh` : '/offer-ssh'
     const data = canClaim.value
       ? { public_key: publicKey.value }
-      : { public_key: publicKey.value, duration_minutes: duration.value }
-    session.value = await api<Session>(suffix, data)
+      : { device_id: device.value, public_key: publicKey.value, duration_minutes: duration.value }
+    const result = await api<Session>(suffix, data)
+    sessions.value = [result, ...sessions.value.filter(item => item.id !== result.id)]
+    selected.value = result.id
     now.value = Date.now()
     publicKey.value = ''
     error.value = ''
@@ -163,6 +182,27 @@ onUnmounted(() => clearInterval(clock))
       </div>
     </form>
 
+    <div v-if="token" class="queues">
+      <section class="panel">
+        <h2>{{ t('Customer requests', '客户待接单') }}</h2>
+        <p v-if="pending.length === 0">{{ t('No requests waiting.', '暂无待接单请求。') }}</p>
+        <button v-for="item in pending" :key="item.id" type="button" class="queue-item"
+          :aria-pressed="selected === item.id" @click="selected = item.id">
+          <strong>{{ item.device_id }}</strong>
+          <span>{{ item.pairing_code }}</span>
+        </button>
+      </section>
+      <section class="panel">
+        <h2>{{ t('My sessions', '我的协助记录') }}</h2>
+        <p v-if="history.length === 0">{{ t('No sessions yet.', '暂无协助记录。') }}</p>
+        <button v-for="item in history" :key="item.id" type="button" class="queue-item"
+          :aria-pressed="selected === item.id" @click="selected = item.id">
+          <strong>{{ item.device_id }}</strong>
+          <span>{{ labels[item.state] ?? item.state }}</span>
+        </button>
+      </section>
+    </div>
+
     <article v-if="session" class="panel" aria-live="polite">
       <div class="session">
         <div>
@@ -178,6 +218,9 @@ onUnmounted(() => clearInterval(clock))
         <div>
           <dt>{{ t('Session ID', '会话 ID') }}</dt><dd>{{ session.id }}</dd>
         </div>
+        <div>
+          <dt>{{ t('Device', '设备') }}</dt><dd>{{ session.device_id }}</dd>
+        </div>
         <div v-if="session.duration_minutes">
           <dt>{{ session.state === 'requested' ? t('Requested access time', '申请使用时长') : t('Access time', '授权时长') }}</dt>
           <dd>{{ session.duration_minutes }} {{ t('min', '分钟') }}</dd>
@@ -187,6 +230,12 @@ onUnmounted(() => clearInterval(clock))
         </div>
       </dl>
       <div v-if="sshCommand" class="connection">
+        <dl v-if="session.ssh" class="addresses">
+          <div><dt>{{ t('Server', '服务器') }}</dt><dd>{{ session.ssh.host }}</dd></div>
+          <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ session.ssh.port }}</dd></div>
+          <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ session.ssh.user }}</dd></div>
+          <div v-if="session.web_url"><dt>{{ t('VOS address', 'VOS 地址') }}</dt><dd>{{ session.web_url }}</dd></div>
+        </dl>
         <code>{{ sshCommand }}</code>
         <button type="button" @click="copySSH">{{ t('Copy SSH command', '复制 SSH 命令') }}</button>
         <span role="status">{{ copyState }}</span>
@@ -196,8 +245,13 @@ onUnmounted(() => clearInterval(clock))
       </div>
     </article>
 
-    <form v-if="token && (!active || canClaim)" class="panel" @submit.prevent="requestSupport">
+    <form v-if="token && (canClaim || availableDevices.length)" class="panel" @submit.prevent="requestSupport">
       <h2>{{ canClaim ? t('Claim this request', '接单') : t('Offer support', '主动发起协助') }}</h2>
+      <label v-if="!canClaim" for="knock-device">{{ t('Previously supported device', '历史协助设备') }}
+        <select id="knock-device" v-model="device" required>
+          <option v-for="id in availableDevices" :key="id" :value="id">{{ id }}</option>
+        </select>
+      </label>
       <label for="knock-key">{{ t('SSH Ed25519 public key', 'SSH Ed25519 公钥') }}</label>
       <textarea id="knock-key" v-model.trim="publicKey" required rows="3" placeholder="ssh-ed25519 …"></textarea>
       <div class="public-file">
@@ -216,6 +270,11 @@ onUnmounted(() => clearInterval(clock))
 </template>
 
 <style scoped>
+.queues { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
+.queue-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: inherit; background: var(--el-fill-color-light); border-color: var(--el-border-color); text-align: start; }
+.queue-item[aria-pressed=true] { border-color: var(--el-color-primary); }
+.addresses { flex-basis: 100%; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); }
+select { display: block; margin-top: 6px; width: 100%; }
 .support { width: min(860px, 100%); margin: 0 auto; display: grid; gap: 22px; color: var(--el-text-color-primary); }
 .heading, .session, .controls, .connection { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 h1 { font-size: 32px; margin: 0 0 8px; letter-spacing: -.025em; }
@@ -229,7 +288,7 @@ p { margin: 0; color: var(--el-text-color-secondary); }
 .status span { font-variant-numeric: tabular-nums; }
 dl { display: grid; gap: 10px; margin: 0; }
 dd { margin: 3px 0 0; overflow-wrap: anywhere; font: 13px ui-monospace, monospace; }
-input, textarea, button { font: inherit; color: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--el-border-color); background: var(--el-bg-color); }
+input, textarea, button, select { font: inherit; color: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--el-border-color); background: var(--el-bg-color); }
 input[type=password] { flex: 1; min-width: 140px; }
 input[type=number] { width: 75px; }
 .public-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

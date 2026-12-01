@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -35,7 +34,8 @@ func parseBody(w http.ResponseWriter, r *http.Request, value any) bool {
 }
 
 func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
-	if !authorized(r, a.developerToken) {
+	developer := identity(r, a.developers)
+	if developer == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -58,28 +58,32 @@ func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.matchSession(w, r) {
+	s, ok := a.sessionFor(w, r, "", developer)
+	if !ok {
 		return
 	}
-	if (a.current.State == "requested" || a.current.State == "approved") && a.current.SSHKey == canonical {
-		writeJSON(w, http.StatusOK, a.current)
+	if active(s.State) && s.DeveloperID == developer && s.SSHKey == canonical {
+		writeJSON(w, http.StatusOK, s)
 		return
 	}
-	if a.current.State != "pending" {
+	if s.State != "pending" {
 		failure(w, http.StatusConflict, "invalid_state")
 		return
 	}
-	a.current.State = "requested"
-	if a.current.Initiator == "customer" {
-		a.current.State = "approved"
+	s.DeveloperID = developer
+	s.State = "requested"
+	if s.Initiator == "customer" {
+		s.State = "approved"
+		s.startAccess(a.now())
 	}
-	a.current.SSHKey = canonical
-	a.current.SSHKeyFingerprint = ssh.FingerprintSHA256(key)
-	writeJSON(w, http.StatusOK, a.current)
+	s.SSHKey = canonical
+	s.SSHKeyFingerprint = ssh.FingerprintSHA256(key)
+	a.respond(w, http.StatusOK, s)
 }
 
 func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
-	if !authorized(r, a.deviceToken) {
+	device := identity(r, a.devices)
+	if device == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -87,13 +91,14 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 		Port    int    `json:"port"`
 		User    string `json:"user"`
 		Host    string `json:"host,omitempty"`
-		WebPort int    `json:"web_port,omitempty"`
+		WebPort int    `json:"web_port"`
 	}
 	if !parseBody(w, r, &req) {
 		return
 	}
-	if req.Port < 28000 || req.Port > 38000 ||
-		(req.WebPort != 0 && (req.WebPort < 28000 || req.WebPort > 38000 || req.WebPort == req.Port)) || !sshUser.MatchString(req.User) || req.User == "root" || (req.Host != "" && !validSSHHost(req.Host)) {
+	if req.Port < 28000 || req.Port > 38000 || req.WebPort < 28000 || req.WebPort > 38000 ||
+		req.WebPort == req.Port || !sshUser.MatchString(req.User) || req.User == "root" ||
+		(req.Host != "" && !validSSHHost(req.Host)) {
 		failure(w, http.StatusBadRequest, "invalid_ssh_endpoint")
 		return
 	}
@@ -102,39 +107,31 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 		host = req.Host
 	}
 	endpoint := sshConnection{Host: host, Port: req.Port, User: req.User}
-	webURL := ""
-	if req.WebPort != 0 {
-		webURL = "https://" + net.JoinHostPort(host, strconv.Itoa(req.WebPort))
-	}
-
+	webURL := "https://" + net.JoinHostPort(host, strconv.Itoa(req.WebPort))
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.matchSession(w, r) {
+	s, ok := a.sessionFor(w, r, device, "")
+	if !ok {
 		return
 	}
-	if a.current.State == "ready" && *a.current.SSH == endpoint && a.current.WebURL == webURL {
-		a.current.sshSeenAt = time.Now()
+	if s.State == "ready" && s.SSH != nil && *s.SSH == endpoint && s.WebURL == webURL {
+		s.sshSeenAt = a.now()
+		a.sessions[s.ID] = s
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if a.current.State != "approved" || a.current.SSHKey == "" || a.sshHost == "" {
+	if s.State != "approved" || s.SSHKey == "" || a.sshHost == "" ||
+		(s.Initiator != "" && s.AccessStartedAt == nil) {
 		failure(w, http.StatusConflict, "invalid_state")
 		return
 	}
-	a.current.State = "ready"
-	a.current.SSH = &endpoint
-	a.current.WebURL = webURL
-	a.current.sshSeenAt = time.Now()
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (a *api) matchSession(w http.ResponseWriter, r *http.Request) bool {
-	a.expire()
-	if a.current.ID != "" && a.current.ID == r.PathValue("id") {
-		return true
-	}
-	failure(w, http.StatusNotFound, "session_not_found")
-	return false
+	now := a.now()
+	s.State = "ready"
+	s.SSH = &endpoint
+	s.WebURL = webURL
+	s.ReadyAt = &now
+	s.sshSeenAt = now
+	a.respond(w, http.StatusNoContent, s)
 }
 
 func parseSSHKey(raw string) ssh.PublicKey {
@@ -148,15 +145,16 @@ func parseSSHKey(raw string) ssh.PublicKey {
 }
 
 func (a *api) startSSH(w http.ResponseWriter, r *http.Request) {
-	a.createSSH(w, r, "customer", a.deviceToken)
+	a.initSSH(w, r, false)
 }
 
 func (a *api) offerSSH(w http.ResponseWriter, r *http.Request) {
-	a.createSSH(w, r, "developer", a.developerToken)
+	a.initSSH(w, r, true)
 }
 
-func (a *api) createSSH(w http.ResponseWriter, r *http.Request, initiator, token string) {
-	if !authorized(r, token) {
+func (a *api) initSSH(w http.ResponseWriter, r *http.Request, offer bool) {
+	device, developer := identity(r, a.devices), identity(r, a.developers)
+	if (!offer && device == "") || (offer && developer == "") {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -166,7 +164,8 @@ func (a *api) createSSH(w http.ResponseWriter, r *http.Request, initiator, token
 	}
 	var req struct {
 		Duration  int    `json:"duration_minutes"`
-		PublicKey string `json:"public_key"`
+		PublicKey string `json:"public_key,omitempty"`
+		DeviceID  string `json:"device_id,omitempty"`
 	}
 	if !parseBody(w, r, &req) {
 		return
@@ -175,69 +174,96 @@ func (a *api) createSSH(w http.ResponseWriter, r *http.Request, initiator, token
 		failure(w, http.StatusBadRequest, "invalid_duration")
 		return
 	}
+	if offer {
+		key := parseSSHKey(req.PublicKey)
+		if key == nil {
+			failure(w, http.StatusBadRequest, "invalid_ssh_public_key")
+			return
+		}
+		a.createSession(w, req.DeviceID, developer, "developer", req.Duration, key)
+		return
+	}
+	if req.PublicKey != "" || req.DeviceID != "" {
+		failure(w, http.StatusBadRequest, "unexpected_fields")
+		return
+	}
+	a.createSession(w, device, "", "customer", req.Duration, nil)
+}
+
+func (a *api) createSession(w http.ResponseWriter, device, developer, initiator string, duration int, key ssh.PublicKey) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.expire()
+	if developer != "" && (a.devices[device] == "" || !a.hasPreviousDevice(developer, device)) {
+		failure(w, http.StatusForbidden, "previous_support_required")
+		return
+	}
 	next, err := newSession()
 	if err != nil {
 		failure(w, http.StatusInternalServerError, "session_creation_failed")
 		return
 	}
 	next.State = "pending"
-	next.Initiator = initiator
-	next.DurationMinutes = req.Duration
-	lifetime := time.Duration(req.Duration) * time.Minute
-	if initiator == "developer" {
-		key := parseSSHKey(req.PublicKey)
-		if key == nil {
-			failure(w, http.StatusBadRequest, "invalid_ssh_public_key")
-			return
-		}
+	next.DeviceID, next.DeveloperID, next.Initiator = device, developer, initiator
+	next.DurationMinutes = duration
+	next.CreatedAt = a.now()
+	next.RespondBy = next.CreatedAt.Add(sessionTTL)
+	next.ExpiresAt = next.RespondBy
+	if key != nil {
 		next.State = "requested"
 		next.SSHKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 		next.SSHKeyFingerprint = ssh.FingerprintSHA256(key)
-		lifetime = sessionTTL
-	} else if req.PublicKey != "" {
-		failure(w, http.StatusBadRequest, "invalid_ssh_public_key")
-		return
 	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.expire()
-	if active(a.current.State) {
-		failure(w, http.StatusConflict, "session_active")
-		return
-	}
-	next.ExpiresAt = time.Now().UTC().Add(lifetime)
-	a.current = next
-	writeJSON(w, http.StatusCreated, next)
+	a.respond(w, http.StatusCreated, next)
 }
 
 func (a *api) approveSSH(w http.ResponseWriter, r *http.Request) {
-	if !authorized(r, a.deviceToken) {
+	device := identity(r, a.devices)
+	if device == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	var req struct {
-		Duration int `json:"duration_minutes"`
-	}
-	if !parseBody(w, r, &req) {
+	if !emptyBody(w, r) {
 		return
 	}
-
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.matchSession(w, r) {
+	s, ok := a.sessionFor(w, r, device, "")
+	if !ok {
 		return
 	}
-	if a.current.Initiator != "developer" || a.current.State != "requested" {
+	if s.Initiator != "developer" || s.State != "requested" {
 		failure(w, http.StatusConflict, "invalid_state")
 		return
 	}
-	if req.Duration < 1 || req.Duration > a.current.DurationMinutes {
-		failure(w, http.StatusBadRequest, "invalid_duration")
+	s.State = "approved"
+	s.ExpiresAt = a.now().Add(provisionTTL)
+	a.respond(w, http.StatusOK, s)
+}
+
+func (a *api) keyInstalled(w http.ResponseWriter, r *http.Request) {
+	device := identity(r, a.devices)
+	if device == "" {
+		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	a.current.State = "approved"
-	a.current.DurationMinutes = req.Duration
-	a.current.ExpiresAt = time.Now().UTC().Add(time.Duration(req.Duration) * time.Minute)
-	writeJSON(w, http.StatusOK, a.current)
+	if !emptyBody(w, r) {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.sessionFor(w, r, device, "")
+	if !ok {
+		return
+	}
+	if s.State != "approved" || s.SSHKey == "" || s.Initiator == "" {
+		failure(w, http.StatusConflict, "invalid_state")
+		return
+	}
+	if s.AccessStartedAt != nil {
+		writeJSON(w, http.StatusOK, s)
+		return
+	}
+	s.startAccess(a.now())
+	a.respond(w, http.StatusOK, s)
 }
