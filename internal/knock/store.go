@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
-	"unicode"
 )
 
 var identityID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
@@ -36,25 +34,27 @@ func loadIdentities(file, fallbackID, fallbackToken string) (map[string]string, 
 	return tokens, nil
 }
 
-func loadDeviceNames(path string, devices map[string]string) (map[string]string, error) {
-	if path == "" {
+func loadDeveloperLocales(stateFile string) (map[string]string, error) {
+	if stateFile == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(stateFile + ".preferences.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil, errors.New("cannot read Knock device names file")
+		return nil, errors.New("cannot read Knock developer preferences")
 	}
-	var names map[string]string
-	if json.Unmarshal(raw, &names) != nil || names == nil {
-		return nil, errors.New("invalid Knock device names file")
+	var locales map[string]string
+	if json.Unmarshal(raw, &locales) != nil || locales == nil {
+		return nil, errors.New("invalid Knock developer preferences")
 	}
-	for id, name := range names {
-		if devices[id] == "" || strings.TrimSpace(name) == "" || len(name) > 120 || strings.ContainsFunc(name, unicode.IsControl) {
-			return nil, errors.New("invalid Knock device name or unregistered device ID")
+	for id, locale := range locales {
+		if !identityID.MatchString(id) || (locale != "en" && locale != "zh-CN") {
+			return nil, errors.New("invalid Knock developer locale")
 		}
-		names[id] = strings.TrimSpace(name)
 	}
-	return names, nil
+	return locales, nil
 }
 
 func loadSessions(path string) (map[string]session, error) {
@@ -100,13 +100,13 @@ func (a *api) saveSession(s session) error {
 	return nil
 }
 
-func writeSessions(path string, sessions map[string]session) error {
+func writeSessions(path string, value any) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".knock-state-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	writeErr := json.NewEncoder(tmp).Encode(sessions)
+	writeErr := json.NewEncoder(tmp).Encode(value)
 	syncErr := tmp.Sync()
 	if err := errors.Join(writeErr, syncErr, tmp.Close()); err != nil {
 		return err

@@ -31,13 +31,15 @@ active session on that device, or 500 `persist_failed` if saving fails.
 Removal persists, leaves session history intact and prevents new offers
 to that device until you complete another support session on it.
 
-Set `KNOCK_DEVICE_NAMES_FILE` to an optional JSON object mapping registered
-device IDs to display names, such as `{"device-001":"Repair lab workstation"}`.
-Names appear in the developer queue, history and device picker. The
-developer session list optionally includes `device_name`. Device auth,
-session history, `device_id` and the previous-devices API still use the
-registered ID. The console uses that ID as a fallback when no display name
-is configured.
+Developer language selection is stored per signed-in account. Use the
+language button in the console header. The developer Bearer token grants
+`GET /api/v1/sessions/preferences` and
+`PUT /api/v1/sessions/preferences`. GET returns HTTP 200 with
+`{"locale":""}` before the first choice. PUT accepts
+`{"locale":"en"}` or `{"locale":"zh-CN"}` and returns the saved value
+with HTTP 200. Errors are 401 `unauthorized`, 400 `invalid_locale`, and
+500 `persist_failed`. With `KNOCK_STATE_FILE`, Knock saves choices in
+the neighboring `<state-file>.preferences.json`.
 
 Knock reserves relay ports from `28000–38000/TCP` for its temporary proxies.
 The infrastructure operator allows the necessary inbound range and keeps
@@ -58,9 +60,9 @@ are rejected.
 | --- | --- | --- | --- |
 | GET | empty | Device or developer | 200, array of visible sessions, newest first |
 | GET | `/devices` | Developer | 200, array of previously supported device IDs for this developer |
-| POST | `/start-ssh` | Device | `duration_minutes` integer 1–120, 201 `pending`; the request is claimable for 30 minutes |
+| POST | `/start-ssh` | Device | `duration_minutes` positive integer, 201 `pending`; the request is claimable for 30 minutes |
 | POST | `/{id}/request-ssh` | Developer | `public_key` single plain OpenSSH Ed25519 key line, 200 `approved` for a customer request and starts its work duration |
-| POST | `/offer-ssh` | Developer | `device_id` of a previously supported device, `public_key`, `duration_minutes` 1–120; 201 `requested`; 30 minutes to respond |
+| POST | `/offer-ssh` | Developer | `device_id` of a previously supported device, `public_key`, positive integer `duration_minutes`; 201 `requested`; 30 minutes to respond |
 | POST | `/{id}/approve-ssh` | Device | 200 `approved`; preserves the developer's chosen duration |
 | POST | `/{id}/key-installed` | Device | 200; starts the authorized work timer when the device writes the public key |
 | POST | `/{id}/ssh-ready` | Device | `port` 28000–38000, `user` non-root account, `web_port` distinct from SSH port in the same range, and optional `host`. 204 on first readiness and on identical heartbeat |
@@ -110,7 +112,7 @@ Knock 基于 FRP v0.72.0。原有 `frps.toml` 和启动命令可沿用。协助 
 开发者进入「远程协助」菜单，页面自动刷新，凭开发者令牌查看当前会话。
 设备和开发者用不同令牌。设备和开发者分别登记独立身份。启用会话存储后，协助历史可跨服务重启保留。
 
-客户主动发起时选择 1–120 分钟，开发者在 30 分钟内提交公钥接单后开始计时。
+客户主动发起时选择工作时长（分钟或小时），开发者在 30 分钟内提交公钥接单后开始计时。
 开发者可对自己协助过的设备提交公钥和时长。客户有 30 分钟批准或拒绝，
 批准后按设备写入公钥的时间开始计时。不同开发者可同时协助同一台设备。
 两种方式都有会话 ID 和六位配对码，配对码仅供双方核对。开发者在连接就绪后

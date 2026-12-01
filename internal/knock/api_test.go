@@ -68,9 +68,9 @@ func TestSupportWorkflow(t *testing.T) {
 		}
 		return values
 	}
-	offer := map[string]any{"device_id": "first", "duration_minutes": 21, "public_key": publicKey}
+	offer := map[string]any{"device_id": "first", "duration_minutes": 2160, "public_key": publicKey}
 	do(http.MethodPost, "/offer-ssh", "alice", offer, 403)
-	first := sessionFrom(do(http.MethodPost, "/start-ssh", "device-first", map[string]int{"duration_minutes": 17}, 201))
+	first := sessionFrom(do(http.MethodPost, "/start-ssh", "device-first", map[string]int{"duration_minutes": 1500}, 201))
 	second := sessionFrom(do(http.MethodPost, "/start-ssh", "device-second", map[string]int{"duration_minutes": 5}, 201))
 	if first.ID == second.ID || !regexp.MustCompile(`^[0-9]{6}$`).MatchString(first.PairingCode) ||
 		!first.RespondBy.Equal(now.Add(30*time.Minute)) || first.AccessStartedAt != nil {
@@ -83,7 +83,7 @@ func TestSupportWorkflow(t *testing.T) {
 	now = now.Add(3 * time.Minute)
 	do(http.MethodPost, "/"+first.ID+"/end", "device-second", nil, 404)
 	claim := sessionFrom(do(http.MethodPost, "/"+first.ID+"/request-ssh", "alice", map[string]string{"public_key": publicKey}, 200))
-	if claim.State != "approved" || claim.AccessStartedAt == nil || !claim.AccessStartedAt.Equal(now) || !claim.ExpiresAt.Equal(now.Add(17*time.Minute)) {
+	if claim.State != "approved" || claim.AccessStartedAt == nil || !claim.AccessStartedAt.Equal(now) || !claim.ExpiresAt.Equal(now.Add(25*time.Hour)) {
 		t.Fatalf("customer clock started at the wrong event: %+v", claim)
 	}
 	do(http.MethodPost, "/"+first.ID+"/request-ssh", "bob", map[string]string{"public_key": publicKey}, 404)
@@ -99,13 +99,13 @@ func TestSupportWorkflow(t *testing.T) {
 	beforeApprove := sessionFrom(do(http.MethodPost, "/offer-ssh", "alice", offer, 201))
 	now = now.Add(5 * time.Minute)
 	approved := sessionFrom(do(http.MethodPost, "/"+beforeApprove.ID+"/approve-ssh", "device-first", nil, 200))
-	if approved.AccessStartedAt != nil || approved.DurationMinutes != 21 {
+	if approved.AccessStartedAt != nil || approved.DurationMinutes != 2160 {
 		t.Fatalf("approval started or altered requested working time: %+v", approved)
 	}
 	do(http.MethodPost, "/"+beforeApprove.ID+"/ssh-ready", "device-first", endpoints, 409)
 	now = now.Add(15 * time.Second)
 	started := sessionFrom(do(http.MethodPost, "/"+beforeApprove.ID+"/key-installed", "device-first", nil, 200))
-	if started.AccessStartedAt == nil || !started.AccessStartedAt.Equal(now) || !started.ExpiresAt.Equal(now.Add(21*time.Minute)) {
+	if started.AccessStartedAt == nil || !started.AccessStartedAt.Equal(now) || !started.ExpiresAt.Equal(now.Add(36*time.Hour)) {
 		t.Fatalf("developer clock did not start when the key was installed: %+v", started)
 	}
 	do(http.MethodPost, "/"+beforeApprove.ID+"/ssh-ready", "device-first", endpoints, 204)
@@ -129,11 +129,10 @@ func TestForgetDevice(t *testing.T) {
 			"bob-history":   {ID: "bob-history", DeviceID: "node", DeveloperID: "bob", State: "ended", ReadyAt: &now},
 			"active":        {ID: "active", DeviceID: "node", DeveloperID: "alice", State: "requested", ExpiresAt: now.Add(time.Minute)},
 		},
-		devices:     map[string]string{"node": "device"},
-		deviceNames: map[string]string{"node": "Repair lab"},
-		developers:  map[string]string{"alice": "alice", "bob": "bob"},
-		stateFile:   stateFile,
-		now:         func() time.Time { return now },
+		devices:    map[string]string{"node": "device"},
+		developers: map[string]string{"alice": "alice", "bob": "bob"},
+		stateFile:  stateFile,
+		now:        func() time.Time { return now },
 	}
 	handler := a.routes()
 	request := func(method, suffix, token string, status int) *httptest.ResponseRecorder {
@@ -146,9 +145,6 @@ func TestForgetDevice(t *testing.T) {
 			t.Fatalf("%s returned %d, want %d", suffix, w.Code, status)
 		}
 		return w
-	}
-	if !bytes.Contains(request(http.MethodGet, "", "alice", 200).Body.Bytes(), []byte(`"device_name":"Repair lab"`)) {
-		t.Fatal("developer session list did not include the configured device name")
 	}
 	request(http.MethodDelete, "/devices/node", "device", 401)
 	request(http.MethodDelete, "/devices/node", "alice", 409)
@@ -170,5 +166,40 @@ func TestForgetDevice(t *testing.T) {
 	a.sessions["new"] = session{DeviceID: "node", DeveloperID: "alice", State: "ended", ReadyAt: &now}
 	if !a.hasPreviousDevice("alice", "node") {
 		t.Fatal("a newly completed session must restore the device")
+	}
+}
+
+func TestDeveloperLanguagePreferenceIsPrivateAndPersists(t *testing.T) {
+	stateFile := filepath.Join(t.TempDir(), "sessions.json")
+	a := &api{
+		developers: map[string]string{"alice": "alice-token", "bob": "bob-token"},
+		devices:    map[string]string{"test": "device-token"},
+		stateFile:  stateFile,
+	}
+	handler := a.routes()
+	request := func(method, token, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, basePath+"/preferences", bytes.NewBufferString(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("status = %d, expected %d", w.Code, status)
+		}
+		return w.Body.String()
+	}
+	request(http.MethodPut, "device-token", `{"locale":"en"}`, 401)
+	request(http.MethodPut, "alice-token", `{"locale":"fr"}`, 400)
+	request(http.MethodPut, "alice-token", `{"locale":"zh-CN"}`, 200)
+	locales, err := loadDeveloperLocales(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.locales = locales
+	if got := request(http.MethodGet, "alice-token", "", 200); got != "{\"locale\":\"zh-CN\"}\n" {
+		t.Fatalf("saved language did not survive reload: %s", got)
+	}
+	if got := request(http.MethodGet, "bob-token", "", 200); got != "{\"locale\":\"\"}\n" {
+		t.Fatal("another developer could see the preference")
 	}
 }

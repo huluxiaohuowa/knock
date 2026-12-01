@@ -30,7 +30,6 @@ type session struct {
 	ID                string         `json:"id"`
 	PairingCode       string         `json:"pairing_code"`
 	DeviceID          string         `json:"device_id"`
-	DeviceName        string         `json:"device_name,omitempty"`
 	DeveloperID       string         `json:"developer_id,omitempty"`
 	State             string         `json:"state"`
 	Initiator         string         `json:"initiator,omitempty"`
@@ -49,15 +48,15 @@ type session struct {
 }
 
 type api struct {
-	mu          sync.Mutex
-	sessions    map[string]session
-	devices     map[string]string
-	deviceNames map[string]string
-	developers  map[string]string
-	stateFile   string
-	sshHost     string
-	now         func() time.Time
-	login       *developerLogin
+	mu         sync.Mutex
+	sessions   map[string]session
+	devices    map[string]string
+	developers map[string]string
+	stateFile  string
+	sshHost    string
+	now        func() time.Time
+	login      *developerLogin
+	locales    map[string]string
 }
 
 func Listen() (net.Listener, *http.Server, error) {
@@ -77,10 +76,6 @@ func Listen() (net.Listener, *http.Server, error) {
 		return nil, nil, errors.New("Knock requires TLS for non-loopback listeners")
 	}
 	devices, err := loadIdentities(os.Getenv("KNOCK_DEVICES_FILE"), "device", os.Getenv("KNOCK_DEVICE_TOKEN"))
-	if err != nil {
-		return nil, nil, err
-	}
-	deviceNames, err := loadDeviceNames(os.Getenv("KNOCK_DEVICE_NAMES_FILE"), devices)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -113,12 +108,16 @@ func Listen() (net.Listener, *http.Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	locales, err := loadDeveloperLocales(stateFile)
+	if err != nil {
+		return nil, nil, err
+	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, err
 	}
 	control := &api{
-		devices: devices, deviceNames: deviceNames, developers: developers, stateFile: stateFile, sessions: sessions, login: login,
+		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales,
 		sshHost: host, now: func() time.Time { return time.Now().UTC() },
 	}
 	return listener, &http.Server{
@@ -132,6 +131,8 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("GET "+basePath, a.list)
 	mux.HandleFunc("POST "+basePath+"/login", a.loginDeveloper)
 	mux.HandleFunc("GET "+basePath+"/devices", a.previousDevices)
+	mux.HandleFunc("GET "+basePath+"/preferences", a.developerPreferences)
+	mux.HandleFunc("PUT "+basePath+"/preferences", a.developerPreferences)
 	mux.HandleFunc("DELETE "+basePath+"/devices/{id}", a.forgetDevice)
 	mux.HandleFunc("POST "+basePath, a.create)
 	mux.HandleFunc("POST "+basePath+"/start-ssh", a.startSSH)
@@ -195,9 +196,6 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 		} else if developer == "" || (s.DeveloperID != developer &&
 			!(s.State == "pending" && s.DeveloperID == "" && a.devices[s.DeviceID] != "")) {
 			continue
-		}
-		if developer != "" {
-			s.DeviceName = a.deviceNames[s.DeviceID]
 		}
 		s.ForgottenDevice = false
 		result = append(result, s)
@@ -344,6 +342,41 @@ func (a *api) forgetDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	a.sessions = updated
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *api) developerPreferences(w http.ResponseWriter, r *http.Request) {
+	developer := a.developer(r)
+	if developer == "" {
+		failure(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]string{"locale": a.locales[developer]})
+		return
+	}
+	var value struct {
+		Locale string `json:"locale"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF ||
+		(value.Locale != "en" && value.Locale != "zh-CN") {
+		failure(w, http.StatusBadRequest, "invalid_locale")
+		return
+	}
+	locales := maps.Clone(a.locales)
+	if locales == nil {
+		locales = make(map[string]string)
+	}
+	locales[developer] = value.Locale
+	if a.stateFile != "" && writeSessions(a.stateFile+".preferences.json", locales) != nil {
+		failure(w, http.StatusInternalServerError, "persist_failed")
+		return
+	}
+	a.locales = locales
+	writeJSON(w, http.StatusOK, map[string]string{"locale": value.Locale})
 }
 
 func active(state string) bool {

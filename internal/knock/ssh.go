@@ -3,11 +3,13 @@ package knock
 import (
 	"encoding/json"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -170,7 +172,7 @@ func (a *api) initSSH(w http.ResponseWriter, r *http.Request, offer bool) {
 	if !parseBody(w, r, &req) {
 		return
 	}
-	if req.Duration < 1 || req.Duration > 120 {
+	if req.Duration < 1 || int64(req.Duration) > math.MaxInt64/int64(time.Minute) {
 		failure(w, http.StatusBadRequest, "invalid_duration")
 		return
 	}

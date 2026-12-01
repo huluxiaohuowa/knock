@@ -103,16 +103,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDark } from '@vueuse/core'
 import { Moon, Sunny } from '@element-plus/icons-vue'
 import GitHubIcon from './assets/icons/github.svg?component'
 import knockLogo from './assets/knock.png'
 import { useResponsive } from './composables/useResponsive'
+import { supportText } from './composables/supportLocale'
 
 const supportOnly = window.location.pathname.startsWith('/support/')
-const supportLabel = navigator.language.startsWith('zh') ? '远程协助' : 'Remote support'
+const supportLabel = computed(() => supportText('Remote support', '远程协助'))
 const route = useRoute()
 const isDark = useDark()
 const { isMobile } = useResponsive()

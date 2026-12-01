@@ -7,7 +7,6 @@ of [V-Knock](https://github.com/ictrektech/v-knock).
 
 [简体中文](README_zh.md) · [Downloads](https://github.com/huluxiaohuowa/knock/releases) · [Deployment and API](KNOCK.md)
 
-Deployment operators can set display names for enrolled devices. The console uses them in the queue, history and device picker.
 
 ## Screenshot
 
@@ -21,7 +20,7 @@ Developer console showing the request queue and a ready connection. Demo identif
 | Customer | An engineer claims the request within 30 minutes and supplies their Ed25519 public key | When the engineer submits the key |
 | Engineer | On a previously supported device, a customer administrator approves or declines within 30 minutes | When the device installs the approved key |
 
-The initiator chooses 1–120 minutes. Both parties see one session ID and
+The initiator sets a work duration in minutes or hours. Both sides see the same requested duration. Both parties see one session ID and
 the same six-digit pairing code. The code is for confirmation and takes
 no input. The developer console accepts a pasted public key or a `.pub`
 file. The engineer keeps the private key on their own computer.
@@ -33,6 +32,8 @@ A device can have multiple concurrent support sessions. Closing a session
 releases its two ports and its key without interrupting another engineer.
 
 Select a previously supported device in the left sidebar to offer support. You can remove a device from your list after its active sessions end. A later completed session adds the device again.
+
+The language button in the console header switches between English and Simplified Chinese. The signed-in account retains its selection on the server across browsers.
 
 ## Install and operate
 
