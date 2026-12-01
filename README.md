@@ -78,6 +78,22 @@ cp -n .env.example .env
   Compose mounts `config/` read-only and persists data in `state/`.
   Configuration, TLS keys, and session data stay on the deployment host.
 
+### Change ports and credentials
+
+| Setting | Where to change it |
+| --- | --- |
+| FRP dashboard port (7500) and Knock HTTPS port (28443) | Set `KNOCK_FRP_DASHBOARD_PORT` and `KNOCK_CONTROL_PORT` in `.env`. Update the firewall and point V-Knock to the new HTTPS port if it changes. |
+| Password for both `admin` logins | Set `KNOCK_ADMIN_PASSWORD` in the private `.env`. |
+| FRP listener port and forwarded port pool | Set `bindPort` and `allowPorts` in the applicable TOML. Keep the two support pools separate. |
+| FRP token | Replace `auth.token` in the relay TOML with a quoted value. Both support relays and their V-Knock managed client settings must use the same token. For ordinary FRP, use its own TOML and corresponding `frpc` settings. |
+| Device tokens and operator token | Edit the device ID’s entry in `config/devices.json` or set `KNOCK_OPERATOR_TOKEN` in `config/knock.env`. Update the matching device credential when rotating a device token. |
+
+Generate new tokens privately, for example with `openssl rand -hex 32`.
+There is no shared token in the release. Apply changes by recreating
+only the affected container in a maintenance window. For a support relay,
+switch new sessions away from it and wait for existing sessions to finish
+before changing its listener, port pool, or token.
+
 ### Choose a deployment layout
 
 **Use the dual-relay layout below for uninterrupted upgrades.** To run a

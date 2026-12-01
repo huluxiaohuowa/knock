@@ -67,6 +67,20 @@ cp -n .env.example .env
 - FRP TOML 中填入设备端已配置的 FRP 令牌。Compose 以只读方式挂载
   `config/`，状态保存在 `state/`。配置、TLS 私钥和状态留在部署主机。
 
+### 修改端口和令牌
+
+| 设置 | 修改位置 |
+| --- | --- |
+| FRP 管理页端口（7500）和 Knock HTTPS 端口（28443） | 在 `.env` 修改 `KNOCK_FRP_DASHBOARD_PORT` 和 `KNOCK_CONTROL_PORT`。同步更新防火墙。如果修改 HTTPS 端口，也要更新 V-Knock 的协助服务地址。 |
+| 两个入口的 `admin` 密码 | 在私有 `.env` 修改 `KNOCK_ADMIN_PASSWORD`。 |
+| FRP 监听端口和转发范围 | 修改相应 TOML 的 `bindPort` 和 `allowPorts`。两套协助中继的转发范围不能重叠。 |
+| FRP token | 修改中继 TOML 的 `auth.token`，值保留引号。两套协助中继与 V-Knock 设备端的受管配置必须使用相同 token。普通 FRP 单独修改其 TOML 和对应的 `frpc`。 |
+| 设备令牌和运维令牌 | 在 `config/devices.json` 修改对应设备的令牌。运维令牌在 `config/knock.env` 的 `KNOCK_OPERATOR_TOKEN`。轮换设备令牌时，同步更新设备端。 |
+
+可在部署主机用 `openssl rand -hex 32` 生成新令牌。发布包只提供配置模板。
+端口或凭据变更时，在维护窗口只重建受影响的容器。协助中继要先把新会话
+切到另一侧，等原有会话结束后再修改。
+
 ### 选择部署方式
 
 **需要后续升级不断开已建立的协助时，直接用下文的双中继部署。**
