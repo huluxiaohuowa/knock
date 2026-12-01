@@ -79,7 +79,16 @@ func newManagerWithClock(netType string, bindAddr string, allowPorts []types.Por
 	return pm
 }
 
-func (pm *Manager) Acquire(name string, port int) (realPort int, err error) {
+func (pm *Manager) Acquire(name string, port int) (int, error) {
+	return pm.acquire(name, port, MinPort, MaxPort, 5)
+}
+
+// AcquireInRange allocates one allowed port for a temporary proxy.
+func (pm *Manager) AcquireInRange(name string, first, last int) (int, error) {
+	return pm.acquire(name, 0, first, last, last-first+1)
+}
+
+func (pm *Manager) acquire(name string, port, first, last, maxAttempts int) (realPort int, err error) {
 	portCtx := &PortCtx{
 		ProxyName:  name,
 		Closed:     false,
@@ -99,7 +108,7 @@ func (pm *Manager) Acquire(name string, port int) (realPort int, err error) {
 	// check reserved ports first
 	if port == 0 {
 		if ctx, ok := pm.reservedPorts[name]; ok {
-			if pm.isPortAvailable(ctx.Port) {
+			if ctx.Port >= first && ctx.Port <= last && pm.isPortAvailable(ctx.Port) {
 				realPort = ctx.Port
 				pm.markPortAcquiredLocked(name, realPort, portCtx)
 				return
@@ -110,10 +119,12 @@ func (pm *Manager) Acquire(name string, port int) (realPort int, err error) {
 	if port == 0 {
 		// get random port
 		count := 0
-		maxTryTimes := 5
 		for k := range pm.freePorts {
+			if k < first || k > last {
+				continue
+			}
 			count++
-			if count > maxTryTimes {
+			if count > maxAttempts {
 				break
 			}
 			if pm.isPortAvailable(k) {

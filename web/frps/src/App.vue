@@ -12,10 +12,10 @@
             <span class="hamburger-icon">&#9776;</span>
           </button>
           <div class="logo-wrapper">
-            <LogoIcon class="logo-icon" />
+            <img :src="knockLogo" class="logo-icon" alt="" />
           </div>
           <span class="divider">/</span>
-          <span class="brand-name">frp</span>
+          <span class="brand-name">Knock</span>
           <span class="badge server-badge">Server</span>
         </div>
 
@@ -52,6 +52,14 @@
         :class="{ 'mobile-open': isMobile && sidebarOpen }"
       >
         <nav class="sidebar-nav">
+          <router-link
+            to="/support"
+            class="sidebar-link"
+            :class="{ active: route.path === '/support' }"
+            @click="closeSidebar"
+          >
+            {{ supportLabel }}
+          </router-link>
           <router-link
             to="/"
             class="sidebar-link"
@@ -96,9 +104,10 @@ import { useRoute } from 'vue-router'
 import { useDark } from '@vueuse/core'
 import { Moon, Sunny } from '@element-plus/icons-vue'
 import GitHubIcon from './assets/icons/github.svg?component'
-import LogoIcon from './assets/icons/logo.svg?component'
+import knockLogo from './assets/knock.png'
 import { useResponsive } from './composables/useResponsive'
 
+const supportLabel = navigator.language.startsWith('zh') ? '远程协助' : 'Remote support'
 const route = useRoute()
 const isDark = useDark()
 const { isMobile } = useResponsive()

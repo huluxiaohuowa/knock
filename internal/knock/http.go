@@ -6,11 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,9 +24,17 @@ const (
 )
 
 type session struct {
-	ID        string    `json:"id"`
-	State     string    `json:"state"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID                string         `json:"id"`
+	State             string         `json:"state"`
+	ExpiresAt         time.Time      `json:"expires_at"`
+	SSHKey            string         `json:"ssh_public_key,omitempty"`
+	SSHKeyFingerprint string         `json:"ssh_key_fingerprint,omitempty"`
+	SSH               *sshConnection `json:"ssh,omitempty"`
+	Initiator         string         `json:"initiator,omitempty"`
+	DurationMinutes   int            `json:"duration_minutes,omitempty"`
+	sshSeenAt         time.Time
+	PairingCode       string `json:"pairing_code"`
+	WebURL            string `json:"web_url,omitempty"`
 }
 
 type api struct {
@@ -31,6 +42,7 @@ type api struct {
 	current        session
 	deviceToken    string
 	developerToken string
+	sshHost        string
 }
 
 // Listen starts the optional control API on a loopback address.
@@ -48,11 +60,15 @@ func Listen() (net.Listener, *http.Server, error) {
 	if len(device) < 32 || len(developer) < 32 || device == developer {
 		return nil, nil, errors.New("Knock requires distinct device and developer tokens of at least 32 characters")
 	}
+	host := os.Getenv("KNOCK_SSH_HOST")
+	if host != "" && !validSSHHost(host) {
+		return nil, nil, errors.New("KNOCK_SSH_HOST must be a DNS name or IP address")
+	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, err
 	}
-	control := &api{deviceToken: device, developerToken: developer}
+	control := &api{deviceToken: device, developerToken: developer, sshHost: host}
 	return listener, &http.Server{
 		Handler:        control.routes(),
 		ReadTimeout:    5 * time.Second,
@@ -66,6 +82,11 @@ func (a *api) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+basePath, a.list)
 	mux.HandleFunc("POST "+basePath, a.create)
+	mux.HandleFunc("POST "+basePath+"/start-ssh", a.startSSH)
+	mux.HandleFunc("POST "+basePath+"/offer-ssh", a.offerSSH)
+	mux.HandleFunc("POST "+basePath+"/{id}/approve-ssh", a.approveSSH)
+	mux.HandleFunc("POST "+basePath+"/{id}/request-ssh", a.requestSSH)
+	mux.HandleFunc("POST "+basePath+"/{id}/ssh-ready", a.sshReady)
 	mux.HandleFunc("POST "+basePath+"/{id}/request", a.change(a.developerToken, "pending", "requested"))
 	mux.HandleFunc("POST "+basePath+"/{id}/approve", a.change(a.deviceToken, "requested", "approved"))
 	mux.HandleFunc("POST "+basePath+"/{id}/deny", a.change(a.deviceToken, "requested", "denied"))
@@ -107,7 +128,12 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 	a.expire()
 	result := []session{}
 	if a.current.ID != "" {
-		result = append(result, a.current)
+		visible := a.current
+		if !authorized(r, a.developerToken) {
+			visible.SSH = nil
+			visible.WebURL = ""
+		}
+		result = append(result, visible)
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -127,9 +153,14 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusConflict, "session_active")
 		return
 	}
-	var id [16]byte
-	rand.Read(id[:])
-	a.current = session{ID: hex.EncodeToString(id[:]), State: "pending", ExpiresAt: time.Now().UTC().Add(sessionTTL)}
+	next, err := newSession()
+	if err != nil {
+		failure(w, http.StatusInternalServerError, "session_creation_failed")
+		return
+	}
+	next.State = "pending"
+	next.ExpiresAt = time.Now().UTC().Add(sessionTTL)
+	a.current = next
 	writeJSON(w, http.StatusCreated, a.current)
 }
 
@@ -145,7 +176,7 @@ func (a *api) change(token, from, to string) http.HandlerFunc {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.expire()
-		if a.current.ID != r.PathValue("id") {
+		if a.current.ID == "" || a.current.ID != r.PathValue("id") {
 			failure(w, http.StatusNotFound, "session_not_found")
 			return
 		}
@@ -153,21 +184,61 @@ func (a *api) change(token, from, to string) http.HandlerFunc {
 			writeJSON(w, http.StatusOK, a.current)
 			return
 		}
-		if !active(a.current.State) || (from != "" && a.current.State != from) {
+		if !active(a.current.State) || (from != "" && a.current.State != from) ||
+			(a.current.Initiator != "" && (to == "requested" || to == "approved")) {
 			failure(w, http.StatusConflict, "invalid_state")
 			return
 		}
 		a.current.State = to
+		if !active(to) {
+			a.clearSSH()
+		}
 		writeJSON(w, http.StatusOK, a.current)
 	}
 }
 
 func active(state string) bool {
-	return state == "pending" || state == "requested" || state == "approved"
+	return state == "pending" || state == "requested" || state == "approved" || state == "ready"
 }
 
 func (a *api) expire() {
-	if active(a.current.State) && !time.Now().Before(a.current.ExpiresAt) {
+	now := time.Now()
+	if active(a.current.State) && !now.Before(a.current.ExpiresAt) {
 		a.current.State = "expired"
+		a.clearSSH()
+	} else if a.current.State == "ready" && now.Sub(a.current.sshSeenAt) > 10*time.Second {
+		a.current.State = "ended"
+		a.clearSSH()
 	}
+}
+
+func (a *api) clearSSH() {
+	a.current.SSH = nil
+	a.current.WebURL = ""
+	a.current.SSHKey = ""
+}
+
+func validSSHHost(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return !strings.Contains(host, "%")
+	}
+	if len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if !dnsLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func newSession() (session, error) {
+	var id [16]byte
+	rand.Read(id[:])
+	code, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return session{}, err
+	}
+	return session{ID: hex.EncodeToString(id[:]), PairingCode: fmt.Sprintf("%06d", code.Int64())}, nil
 }

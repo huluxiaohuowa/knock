@@ -12,6 +12,11 @@ const router = createRouter({
   },
   routes: [
     {
+      path: '/support',
+      name: 'Support',
+      component: () => import('../views/Support.vue'),
+    },
+    {
       path: '/',
       name: 'ServerOverview',
       component: ServerOverview,

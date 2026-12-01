@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net"
 	"reflect"
+	"regexp"
 	"strconv"
 
 	v1 "github.com/fatedier/frp/pkg/config/v1"
@@ -46,6 +47,9 @@ func NewTCPProxy(baseProxy *BaseProxy) Proxy {
 	}
 }
 
+// The device may have an FRP user prefix before the session proxy name.
+var knockSSHProxy = regexp.MustCompile(`(^|\.)knock-[a-f0-9]{32}(-web)?$`)
+
 func (pxy *TCPProxy) Run() (remoteAddr string, err error) {
 	xl := pxy.xl
 	if pxy.cfg.LoadBalancer.Group != "" {
@@ -64,7 +68,11 @@ func (pxy *TCPProxy) Run() (remoteAddr string, err error) {
 		pxy.listeners = append(pxy.listeners, l)
 		xl.Infof("tcp proxy listen port [%d] in group [%s]", pxy.cfg.RemotePort, pxy.cfg.LoadBalancer.Group)
 	} else {
-		pxy.realBindPort, err = pxy.rc.TCPPortManager.Acquire(pxy.name, pxy.cfg.RemotePort)
+		if pxy.cfg.RemotePort == 0 && knockSSHProxy.MatchString(pxy.name) {
+			pxy.realBindPort, err = pxy.rc.TCPPortManager.AcquireInRange(pxy.name, 28000, 38000)
+		} else {
+			pxy.realBindPort, err = pxy.rc.TCPPortManager.Acquire(pxy.name, pxy.cfg.RemotePort)
+		}
 		if err != nil {
 			return
 		}
