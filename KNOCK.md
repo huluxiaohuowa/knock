@@ -71,6 +71,7 @@ are rejected.
 | POST | `/{id}/key-installed` | Device | 200; starts the authorized work timer when the device writes the public key |
 | POST | `/{id}/ssh-ready` | Device | `port` 28000–38000, `user` non-root account, `web_port` distinct from SSH port in the same range, and optional `host`. 204 on first readiness and on identical heartbeat |
 | POST | `/{id}/deny` | Device | 200, requested → denied |
+| POST | `/{id}/decline-request` | Developer | Empty body; 200, unclaimed customer request pending → denied. The device sees the declined result and may start a new request |
 | POST | `/{id}/end` | Device | 200, active → ended |
 | POST | empty | Device | 201, legacy approval-only flow, pending for 30 minutes |
 | POST | `/{id}/request` | Developer | 200, legacy pending → requested |
@@ -105,7 +106,7 @@ owns historical sessions and nicknames when a missing UUID is generated.
 Developers can see UUIDs for sessions they can access.
 
 A developer can offer support only after a previous session on that device
-reached ready and ended. Each developer has a separate session and key.
+reached ready and ended. Each developer has a separate session and key. A developer can decline an unclaimed customer request from the queue. A concurrent claim or expiry prevents that state change.
 A device may optionally report a custom relay host, which must be an IP
 literal or DNS name. Omission uses `KNOCK_SSH_HOST`. No response fields
 contain relay credentials.

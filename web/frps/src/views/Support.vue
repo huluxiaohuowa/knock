@@ -270,6 +270,26 @@ async function importPublicKey(event: Event) {
   }
 }
 
+async function declineRequest() {
+  const request = session.value
+  if (!request || !canClaim.value || loading.value) return
+  if (!window.confirm(t('Decline this request? The customer will be notified.', '拒绝这条协助请求？客户会收到提示。'))) return
+  loading.value = true
+  try {
+    const declined = await api<Session>(`/${request.id}/decline-request`, undefined, 'POST')
+    sessions.value = sessions.value.map(item => item.id === declined.id ? declined : item)
+    selected.value = pending.value[0]?.id ?? openSessions.value[0]?.id ?? ''
+    publicKey.value = ''
+    error.value = ''
+  } catch (cause) {
+    error.value = cause instanceof Error && ['invalid_state', 'session_not_found'].includes(cause.message)
+      ? t('This request is no longer waiting for a developer.', '这条协助请求已不在待接单状态。')
+      : String(cause)
+  } finally {
+    loading.value = false
+  }
+}
+
 async function requestSupport() {
   if (!isPublicKey(publicKey.value)) {
     error.value = t('Paste a public Ed25519 key.', '请粘贴 Ed25519 公钥。')
@@ -504,6 +524,9 @@ onUnmounted(() => clearInterval(clock))
             <option value="hour">{{ t('Hours', '小时') }}</option>
           </select>
         </label>
+        <button v-if="canClaim" type="button" class="decline-request" :disabled="loading" @click="declineRequest">
+          {{ t('Decline request', '拒绝请求') }}
+        </button>
         <button :disabled="loading">{{ canClaim ? t('Claim request', '接单') : t('Send offer', '发出协助请求') }}</button>
       </div>
       </form>
@@ -541,6 +564,7 @@ button:disabled { opacity: .52; cursor: wait; }
 .connection { justify-content: flex-start; overflow-wrap: anywhere; }
 .connection a { color: var(--el-color-primary); }
 .error { color: var(--el-color-danger); }
+.decline-request { color: var(--el-color-danger); border-color: var(--el-color-danger); background: transparent; }
 .device-sidebar { padding: 8px 12px; display: grid; gap: 6px; }
 .device-sidebar h2 { margin: 0 0 4px; font-size: 13px; color: var(--text-secondary); }
 .device-sidebar p { margin: 0; font-size: 13px; color: var(--text-muted); }

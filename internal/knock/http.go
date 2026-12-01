@@ -158,6 +158,7 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("POST "+basePath+"/{id}/request", a.change(true, "pending", "requested"))
 	mux.HandleFunc("POST "+basePath+"/{id}/approve", a.change(false, "requested", "approved"))
 	mux.HandleFunc("POST "+basePath+"/{id}/deny", a.change(false, "requested", "denied"))
+	mux.HandleFunc("POST "+basePath+"/{id}/decline-request", a.change(true, "pending", "denied"))
 	mux.HandleFunc("POST "+basePath+"/{id}/end", a.change(false, "", "ended"))
 	return mux
 }
@@ -257,6 +258,7 @@ func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 			return
 		}
 		if !active(s.State) || (from != "" && s.State != from) ||
+			(developerRole && to == "denied" && (s.Initiator != "customer" || s.DeveloperID != "")) ||
 			(s.Initiator != "" && (to == "requested" || to == "approved")) {
 			failure(w, http.StatusConflict, "invalid_state")
 			return

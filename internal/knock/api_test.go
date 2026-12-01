@@ -325,3 +325,39 @@ func TestAuthenticatedDeviceUUIDPreservesEnrollment(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDeveloperDeclinesAnUnclaimedCustomerRequest(t *testing.T) {
+	now := time.Now()
+	a := &api{
+		devices:    map[string]string{"device": "device-token"},
+		developers: map[string]string{"alice": "alice-token", "bob": "bob-token"},
+		sessions: map[string]session{
+			"waiting": {ID: "waiting", DeviceID: "device", Initiator: "customer", State: "pending", ExpiresAt: now.Add(time.Minute)},
+			"claimed": {ID: "claimed", DeviceID: "device", DeveloperID: "alice", Initiator: "customer", State: "approved", ExpiresAt: now.Add(time.Minute)},
+		},
+		now:     func() time.Time { return now },
+		sshHost: "relay.example.com",
+	}
+	h := a.routes()
+	do := func(method, suffix, token, body string, status int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, basePath+suffix, bytes.NewBufferString(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: got %d want %d: %s", suffix, w.Code, status, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	do(http.MethodPost, "/waiting/decline-request", "device-token", "", 401)
+	do(http.MethodPost, "/claimed/decline-request", "alice-token", "", 409)
+	do(http.MethodPost, "/waiting/decline-request", "alice-token", "", 200)
+	do(http.MethodPost, "/waiting/decline-request", "alice-token", "", 200)
+	do(http.MethodPost, "/waiting/decline-request", "bob-token", "", 404)
+	deviceSessions := do(http.MethodGet, "", "device-token", "", 200)
+	if !bytes.Contains(deviceSessions, []byte(`"state":"denied"`)) {
+		t.Fatal("the device did not receive the decline")
+	}
+	do(http.MethodPost, "/start-ssh", "device-token", `{"duration_minutes":5}`, 201)
+}
