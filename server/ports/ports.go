@@ -17,6 +17,8 @@ const (
 	MaxPort                    = 65535
 	MaxPortReservedDuration    = time.Duration(24) * time.Hour
 	CleanReservedPortsInterval = time.Hour
+	// Cover the Knock heartbeat grace period while a temporary proxy reconnects.
+	reconnectHoldDuration = 15 * time.Second
 )
 
 var (
@@ -27,15 +29,17 @@ var (
 )
 
 type PortCtx struct {
-	ProxyName  string
-	Port       int
-	Closed     bool
-	UpdateTime time.Time
+	ProxyName     string
+	Port          int
+	Closed        bool
+	UpdateTime    time.Time
+	holdOnRelease bool
 }
 
 type Manager struct {
 	reservedPorts map[string]*PortCtx
 	usedPorts     map[int]*PortCtx
+	heldPorts     map[int]*PortCtx
 	freePorts     map[int]struct{}
 
 	bindAddr string
@@ -55,6 +59,7 @@ func newManagerWithClock(netType string, bindAddr string, allowPorts []types.Por
 	pm := &Manager{
 		reservedPorts: make(map[string]*PortCtx),
 		usedPorts:     make(map[int]*PortCtx),
+		heldPorts:     make(map[int]*PortCtx),
 		freePorts:     make(map[int]struct{}),
 		bindAddr:      bindAddr,
 		netType:       netType,
@@ -80,19 +85,20 @@ func newManagerWithClock(netType string, bindAddr string, allowPorts []types.Por
 }
 
 func (pm *Manager) Acquire(name string, port int) (int, error) {
-	return pm.acquire(name, port, MinPort, MaxPort, 5)
+	return pm.acquire(name, port, MinPort, MaxPort, 5, false)
 }
 
-// AcquireInRange allocates one allowed port for a temporary proxy.
+// AcquireInRange allocates a temporary proxy port and holds it across a brief disconnect.
 func (pm *Manager) AcquireInRange(name string, first, last int) (int, error) {
-	return pm.acquire(name, 0, first, last, last-first+1)
+	return pm.acquire(name, 0, first, last, last-first+1, true)
 }
 
-func (pm *Manager) acquire(name string, port, first, last, maxAttempts int) (realPort int, err error) {
+func (pm *Manager) acquire(name string, port, first, last, maxAttempts int, holdOnRelease bool) (realPort int, err error) {
 	portCtx := &PortCtx{
-		ProxyName:  name,
-		Closed:     false,
-		UpdateTime: pm.clock.Now(),
+		ProxyName:     name,
+		Closed:        false,
+		UpdateTime:    pm.clock.Now(),
+		holdOnRelease: holdOnRelease,
 	}
 
 	var ok bool
@@ -104,11 +110,17 @@ func (pm *Manager) acquire(name string, port, first, last, maxAttempts int) (rea
 		}
 		pm.mu.Unlock()
 	}()
+	pm.cleanHeldPortsLocked()
 
 	// check reserved ports first
 	if port == 0 {
 		if ctx, ok := pm.reservedPorts[name]; ok {
-			if ctx.Port >= first && ctx.Port <= last && pm.isPortAvailable(ctx.Port) {
+			heldByProxy := holdOnRelease && pm.heldPorts[ctx.Port] == ctx
+			if heldByProxy && (ctx.Port < first || ctx.Port > last || !pm.isPortAvailable(ctx.Port)) {
+				return 0, ErrPortUnAvailable
+			}
+			_, free := pm.freePorts[ctx.Port]
+			if heldByProxy || (free && ctx.Port >= first && ctx.Port <= last && pm.isPortAvailable(ctx.Port)) {
 				realPort = ctx.Port
 				pm.markPortAcquiredLocked(name, realPort, portCtx)
 				return
@@ -145,12 +157,10 @@ func (pm *Manager) acquire(name string, port, first, last, maxAttempts int) (rea
 			} else {
 				err = ErrPortUnAvailable
 			}
+		} else if pm.usedPorts[port] != nil || pm.heldPorts[port] != nil {
+			err = ErrPortAlreadyUsed
 		} else {
-			if _, ok = pm.usedPorts[port]; ok {
-				err = ErrPortAlreadyUsed
-			} else {
-				err = ErrPortNotAllowed
-			}
+			err = ErrPortNotAllowed
 		}
 	}
 	return
@@ -161,6 +171,7 @@ func (pm *Manager) markPortAcquiredLocked(name string, port int, portCtx *PortCt
 	pm.usedPorts[port] = portCtx
 	pm.reservedPorts[name] = portCtx
 	delete(pm.freePorts, port)
+	delete(pm.heldPorts, port)
 }
 
 func (pm *Manager) isPortAvailable(port int) bool {
@@ -189,10 +200,25 @@ func (pm *Manager) Release(port int) {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 	if ctx, ok := pm.usedPorts[port]; ok {
-		pm.freePorts[port] = struct{}{}
 		delete(pm.usedPorts, port)
 		ctx.Closed = true
 		ctx.UpdateTime = pm.clock.Now()
+		if ctx.holdOnRelease {
+			pm.heldPorts[port] = ctx
+		} else {
+			pm.freePorts[port] = struct{}{}
+		}
+	}
+}
+
+// cleanHeldPortsLocked makes expired holds available before any new allocation.
+func (pm *Manager) cleanHeldPortsLocked() {
+	now := pm.clock.Now()
+	for port, ctx := range pm.heldPorts {
+		if now.Sub(ctx.UpdateTime) >= reconnectHoldDuration {
+			delete(pm.heldPorts, port)
+			pm.freePorts[port] = struct{}{}
+		}
 	}
 }
 
@@ -219,6 +245,7 @@ func (pm *Manager) cleanReservedPortsOnce() {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 
+	pm.cleanHeldPortsLocked()
 	for name, ctx := range pm.reservedPorts {
 		if ctx.Closed && pm.clock.Since(ctx.UpdateTime) > MaxPortReservedDuration {
 			delete(pm.reservedPorts, name)

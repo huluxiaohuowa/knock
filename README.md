@@ -28,6 +28,8 @@ file. The engineer keeps the private key on their own computer.
 When both relay bindings are ready, the console shows the server address,
 SSH port and username, a copyable SSH command, and a VOS management link.
 The SSH and HTTPS bindings have separate ports in `28000–38000/TCP`.
+After a brief relay disconnect, reconnect to SSH or reload the VOS page
+using the same ports once the device reconnects within the heartbeat window.
 A device can have multiple concurrent support sessions. Closing a session
 releases its two ports and its key without interrupting another engineer.
 

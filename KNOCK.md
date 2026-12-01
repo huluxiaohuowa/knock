@@ -120,6 +120,12 @@ Active states are `pending`, `requested`, `approved` and `ready`.
 than 10 seconds, the next status read ends the session. The endpoint and
 raw public key disappear from terminal responses.
 
+After a relay disconnect, Knock holds each released SSH and VOS port for
+the original proxy for 15 seconds. A reconnect within the client and server
+heartbeat deadlines can restore both original endpoints. Existing SSH
+connections may need to be reopened. The hold does not extend the session
+authorization, and neither endpoint can reach a device while its relay is offline.
+
 Application errors use `{"error":"<code>"}`. 400 covers `invalid_json`,
 `invalid_ssh_public_key`, `invalid_duration`, `invalid_ssh_endpoint`,
 `unexpected_fields` and `unexpected_body`. 401 `unauthorized` covers missing, wrong-role
