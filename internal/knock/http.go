@@ -38,6 +38,7 @@ type session struct {
 	RespondBy         time.Time      `json:"respond_by"`
 	ExpiresAt         time.Time      `json:"expires_at"`
 	AccessStartedAt   *time.Time     `json:"access_started_at,omitempty"`
+	ReceivedAt        *time.Time     `json:"received_at,omitempty"`
 	ReadyAt           *time.Time     `json:"ready_at,omitempty"`
 	SSHKey            string         `json:"ssh_public_key,omitempty"`
 	SSHKeyFingerprint string         `json:"ssh_key_fingerprint,omitempty"`
@@ -153,6 +154,7 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("POST "+basePath+"/start-ssh", a.startSSH)
 	mux.HandleFunc("POST "+basePath+"/offer-ssh", a.offerSSH)
 	mux.HandleFunc("POST "+basePath+"/{id}/approve-ssh", a.approveSSH)
+	mux.HandleFunc("POST "+basePath+"/{id}/received", a.receiveOffer)
 	mux.HandleFunc("POST "+basePath+"/{id}/request-ssh", a.requestSSH)
 	mux.HandleFunc("POST "+basePath+"/{id}/key-installed", a.keyInstalled)
 	mux.HandleFunc("POST "+basePath+"/{id}/ssh-ready", a.sshReady)
@@ -315,14 +317,30 @@ func (a *api) previousDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	a.expire()
-	result := []string{}
-	for device := range a.devices {
-		if a.hasPreviousDevice(developer, device) {
-			result = append(result, device)
+	latest := make(map[string]time.Time)
+	previous := make(map[string]bool)
+	for _, s := range a.sessions {
+		if s.DeveloperID != developer || s.ReadyAt == nil || s.ForgottenDevice || a.devices[s.DeviceID] == "" {
+			continue
+		}
+		if s.ReadyAt.After(latest[s.DeviceID]) {
+			latest[s.DeviceID] = *s.ReadyAt
+		}
+		if !active(s.State) {
+			previous[s.DeviceID] = true
 		}
 	}
 	a.mu.Unlock()
-	slices.Sort(result)
+	result := make([]string, 0, len(previous))
+	for device := range previous {
+		result = append(result, device)
+	}
+	slices.SortFunc(result, func(a, b string) int {
+		if order := latest[b].Compare(latest[a]); order != 0 {
+			return order
+		}
+		return strings.Compare(a, b)
+	})
 	writeJSON(w, http.StatusOK, result)
 }
 

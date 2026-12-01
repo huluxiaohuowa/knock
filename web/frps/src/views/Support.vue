@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import DeviceAliasEditor from '../components/DeviceAliasEditor.vue'
 import { supportLocale, supportText as t, type SupportLocale } from '../composables/supportLocale'
 
 interface Session {
@@ -12,6 +13,7 @@ interface Session {
   state: string
   duration_minutes?: number
   expires_at: string
+  received_at?: string
   ssh?: { host: string; port: number; user: string; users?: string[] }
   web_url?: string
   ssh_key_fingerprint?: string
@@ -23,6 +25,7 @@ const devices = ref<string[]>([])
 const deviceAliases = ref<Record<string, string>>({})
 const deviceUUIDs = ref<Record<string, string>>({})
 const editingDevice = ref('')
+const aliasLocation = ref<'sidebar' | 'details'>('sidebar')
 const aliasDraft = ref('')
 const aliasError = ref('')
 function deviceAlias(id: string) {
@@ -96,6 +99,15 @@ const labels = computed<Record<string, string>>(() => ({
   ended: t('Ended', '已结束'),
   expired: t('Expired', '已超时'),
 }))
+function sessionStatus(item: Session) {
+  if (item.state === 'requested' && item.initiator === 'developer') {
+    return item.received_at
+      ? t('Received by VOS · awaiting approval', 'VOS 已收到 · 待批准')
+      : t('Waiting for VOS to receive', '等待 VOS 接收')
+  }
+  return labels.value[item.state] ?? item.state
+}
+
 
 function clearLogin() {
   token.value = ''
@@ -146,7 +158,8 @@ async function refresh() {
     devices.value = knownDevices
     deviceAliases.value = aliases
     deviceUUIDs.value = uuids
-    if (editingDevice.value && !knownDevices.includes(editingDevice.value)) editingDevice.value = ''
+    if (editingDevice.value && !knownDevices.includes(editingDevice.value) &&
+      !next.some(item => item.device_id === editingDevice.value && belongsToActiveQueue(item))) editingDevice.value = ''
     if (initial || (selected.value && !next.some(item => item.id === selected.value && belongsToActiveQueue(item)))) {
       selected.value = pending.value[0]?.id ?? openSessions.value[0]?.id ?? ''
     }
@@ -244,7 +257,8 @@ function selectDevice(id: string) {
   if (canClaim.value) selected.value = ''
 }
 
-async function editDeviceAlias(id: string) {
+async function editDeviceAlias(id: string, location: 'sidebar' | 'details' = 'sidebar') {
+  aliasLocation.value = location
   editingDevice.value = id
   aliasDraft.value = deviceAlias(id) || ''
   aliasError.value = ''
@@ -270,7 +284,9 @@ async function saveDeviceAlias(id: string) {
   } catch (cause) {
     aliasError.value = cause instanceof Error && cause.message === 'invalid_alias'
       ? t('Use up to 48 printable characters.', '请使用最多 48 个可显示字符。')
-      : t('Could not save the nickname. Try again.', '昵称保存失败，请重试。')
+      : cause instanceof Error && cause.message === 'not_found'
+        ? t('This device is no longer in your requests or supported devices.', '该设备已不在待处理请求或历史协助设备中。')
+        : t('Could not save the nickname. Try again.', '昵称保存失败，请重试。')
   } finally {
     loading.value = false
   }
@@ -412,8 +428,8 @@ onUnmounted(() => clearInterval(clock))
         <p v-if="!availableDevices.length">{{ t('No devices yet.', '暂无设备。') }}</p>
         <div v-for="id in availableDevices" :key="id">
           <div class="device-row">
-            <button type="button" class="device-select" :title="deviceId(id)" :aria-pressed="device === id" @click="selectDevice(id)">
-              {{ deviceLabel(id) }}
+            <button type="button" class="device-select" :title="deviceAlias(id) ? deviceLabel(id) + ' · ' + deviceId(id) : deviceId(id)" :aria-pressed="device === id" @click="selectDevice(id)">
+              <span>{{ deviceLabel(id) }}</span>
               <small v-if="deviceAlias(id)">{{ deviceId(id) }}</small>
             </button>
             <button type="button" class="device-rename" :disabled="loading" :aria-label="t('Rename device', '给设备改名') + ' ' + deviceLabel(id)"
@@ -422,16 +438,8 @@ onUnmounted(() => clearInterval(clock))
               :aria-label="t('Remove device', '删除设备') + ' ' + deviceLabel(id)"
               @click="forgetDevice(id)">×</button>
           </div>
-          <form v-if="editingDevice === id" class="device-alias-form" @submit.prevent="saveDeviceAlias(id)"
-            @keyup.esc="editingDevice = ''">
-            <label for="knock-device-alias">{{ t('Device nickname', '设备昵称') }}</label>
-            <input id="knock-device-alias" v-model="aliasDraft" :placeholder="t('Leave blank to clear', '留空可清除昵称')">
-            <p v-if="aliasError" role="alert" class="error">{{ aliasError }}</p>
-            <div>
-              <button type="submit" :disabled="loading">{{ t('Save', '保存') }}</button>
-              <button type="button" class="device-rename" @click="editingDevice = ''">{{ t('Cancel', '取消') }}</button>
-            </div>
-          </form>
+          <DeviceAliasEditor v-if="aliasLocation === 'sidebar' && editingDevice === id" v-model="aliasDraft"
+            :busy="loading" :error="aliasError" @save="saveDeviceAlias(id)" @cancel="editingDevice = ''" />
         </div>
       </section>
       <details v-if="token" class="sidebar-history">
@@ -440,9 +448,12 @@ onUnmounted(() => clearInterval(clock))
         <details v-for="item in history" :key="item.id" class="history-row">
           <summary>
             <strong>{{ item.pairing_code }}</strong>
-            <span>{{ labels[item.state] ?? item.state }}</span>
+            <span>{{ sessionStatus(item) }}</span>
           </summary>
           <p>{{ deviceLabel(item.device_id) }}</p>
+          <p v-if="deviceAlias(item.device_id)">{{ deviceId(item.device_id) }}</p>
+          <button v-if="availableDevices.includes(item.device_id)" type="button" class="device-rename"
+            @click="selectDevice(item.device_id)">{{ t('Offer support to this device', '向此设备发起') }}</button>
           <p>{{ t('Work duration', '工作时长') }} · {{ formatDuration(item.duration_minutes || 30) }}</p>
           <p>{{ t('Session ID', '会话 ID') }} · <code>{{ item.id }}</code></p>
         </details>
@@ -496,7 +507,7 @@ onUnmounted(() => clearInterval(clock))
             :aria-pressed="selected === item.id" @click="selected = item.id">
             <strong :title="deviceId(item.device_id)">{{ deviceLabel(item.device_id) }}</strong>
             <span class="item-code">{{ item.pairing_code }}</span>
-            <span>{{ labels[item.state] ?? item.state }}</span>
+            <span>{{ sessionStatus(item) }}</span>
           </button>
         </div>
       </section>
@@ -508,7 +519,7 @@ onUnmounted(() => clearInterval(clock))
           <strong class="code">{{ session.pairing_code }}</strong>
         </div>
         <div class="status">
-          <strong>{{ labels[session.state] ?? session.state }}</strong>
+          <strong>{{ sessionStatus(session) }}</strong>
           <span v-if="remaining">{{ remaining }}</span>
         </div>
       </div>
@@ -517,11 +528,19 @@ onUnmounted(() => clearInterval(clock))
           <dt>{{ t('Session ID', '会话 ID') }}</dt><dd>{{ session.id }}</dd>
         </div>
         <div>
-          <dt>{{ t('Device', '设备') }}</dt><dd>{{ deviceLabel(session.device_id) }}</dd>
-          <template v-if="deviceAlias(session.device_id) || deviceId(session.device_id) !== session.device_id">
+          <dt>{{ deviceAlias(session.device_id) ? t('Device nickname', '设备昵称') :
+            deviceId(session.device_id) === session.device_id ? t('Device ID', '设备 ID') : t('Device UUID', '设备 UUID') }}</dt>
+          <dd class="session-device">
+            <span>{{ deviceLabel(session.device_id) }}</span>
+            <button type="button" class="device-rename session-rename" :disabled="loading"
+              @click="editDeviceAlias(session.device_id, 'details')">{{ t('Rename', '改名') }}</button>
+          </dd>
+          <template v-if="deviceAlias(session.device_id)">
             <dt>{{ deviceId(session.device_id) === session.device_id ? t('Device ID', '设备 ID') : t('Device UUID', '设备 UUID') }}</dt>
             <dd>{{ deviceId(session.device_id) }}</dd>
           </template>
+          <DeviceAliasEditor v-if="aliasLocation === 'details' && editingDevice === session.device_id" v-model="aliasDraft"
+            :busy="loading" :error="aliasError" @save="saveDeviceAlias(session.device_id)" @cancel="editingDevice = ''" />
         </div>
         <div v-if="session.duration_minutes">
           <dt>{{ session.state === 'requested' ? t('Requested access time', '申请使用时长') : t('Access time', '授权时长') }}</dt>
@@ -561,6 +580,7 @@ onUnmounted(() => clearInterval(clock))
       </div>
 
       <p v-if="!canClaim && device">{{ t('Device', '设备') }} · <strong :title="deviceId(device)">{{ deviceLabel(device) }}</strong></p>
+      <p v-if="!canClaim && device && deviceAlias(device)">{{ t('Device ID', '设备 ID') }} · <code>{{ deviceId(device) }}</code></p>
       <label for="knock-key">{{ t('SSH Ed25519 public key', 'SSH Ed25519 公钥') }}</label>
       <textarea id="knock-key" v-model.trim="publicKey" required rows="3" placeholder="ssh-ed25519 …"></textarea>
       <div class="public-file">
@@ -622,16 +642,14 @@ button:disabled { opacity: .52; cursor: wait; }
 .device-sidebar p { margin: 0; font-size: 13px; color: var(--text-muted); }
 .device-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: stretch; gap: 4px; }
 .device-select, .device-rename, .device-remove { background: transparent; color: var(--text-primary); border-color: transparent; font-size: 13px; }
-.device-select { text-align: left; overflow-wrap: anywhere; padding: 7px 8px; }
-.device-select small { display: block; color: var(--text-secondary); font-size: 10px; font-weight: 400; overflow-wrap: anywhere; }
+.device-select { text-align: left; min-width: 0; padding: 7px 8px; }
+.device-select span, .device-select small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.device-select small { color: var(--text-secondary); font-size: 10px; font-weight: 400; }
+.session-device { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.session-rename { color: var(--el-color-primary); border-color: var(--el-border-color); }
 .device-select:hover, .device-rename:hover, .device-remove:hover { background: var(--hover-bg); }
 .device-select[aria-pressed=true] { background: var(--hover-bg); font-weight: 650; }
 .device-rename, .device-remove { padding: 5px 7px; }
-.device-alias-form { display: grid; gap: 6px; margin: 4px 0 8px; padding: 8px; border-radius: 8px; background: var(--hover-bg); }
-.device-alias-form label { font-size: 13px; }
-.device-alias-form input { min-width: 0; width: 100%; box-sizing: border-box; }
-.device-alias-form button { padding: 5px 7px; font-size: 13px; }
-.device-sidebar .device-alias-form .error { color: var(--el-color-danger); }
 .device-remove:hover { color: var(--el-color-danger); }
 .queue-card { align-content: start; }
 .queue-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

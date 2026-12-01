@@ -60,15 +60,16 @@ are rejected.
 | --- | --- | --- | --- |
 | GET | empty | Device or developer | 200, array of visible sessions, newest first |
 | POST | `/logout` | Developer | Empty body; 204, revoke the current password login session |
-| GET | `/devices` | Developer | 200, array of previously supported device IDs for this developer |
+| GET | `/devices` | Developer | 200, array of previously supported device IDs, newest successful connection first |
 | GET | `/device-uuids` | Developer | 200, JSON object mapping visible enrollment IDs to device UUIDs, or `{}` |
 | PUT | `/device-identity` | Device | JSON `{"uuid":"03dd382c-826d-4d14-9607-6a95d0b9e91b"}`; canonical version-4 UUID. 204 on success |
-| GET | `/device-aliases` | Developer | 200, JSON object mapping previously supported device IDs to this developer’s saved nicknames, or `{}` |
+| GET | `/device-aliases` | Developer | 200, JSON object mapping visible active or previously supported device IDs to this developer’s saved nicknames, or `{}` |
 | PUT | `/devices/{id}/alias` | Developer | JSON `{"alias":"Workshop"}`; up to 48 printable characters after trimming. Empty string removes the nickname. 204 on success |
 | POST | `/start-ssh` | Device | `duration_minutes` positive integer, 201 `pending`; the request is claimable for 30 minutes |
 | POST | `/{id}/request-ssh` | Developer | `public_key` single plain OpenSSH Ed25519 key line, 200 `approved` for a customer request and starts its work duration |
 | POST | `/offer-ssh` | Developer | `device_id` of a previously supported device, `public_key`, positive integer `duration_minutes`; 201 `requested`; 30 minutes to respond |
 | POST | `/{id}/approve-ssh` | Device | 200 `approved`; preserves the developer's chosen duration |
+| POST | `/{id}/received` | Device | Empty body; 204, record the first time the device’s VOS view reads a developer offer while it is requested |
 | POST | `/{id}/key-installed` | Device | 200; starts the authorized work timer when the device writes the public key |
 | POST | `/{id}/ssh-ready` | Device | `port` 28000–38000, `user` non-root account, `web_port` distinct from SSH port in the same range, and optional `host`. 204 on first readiness and on identical heartbeat |
 | POST | `/{id}/deny` | Device | 200, requested → denied |
@@ -90,8 +91,7 @@ New SSH sessions include `initiator` (`customer` or `developer`) and integer
 `ssh_public_key` and `ssh_key_fingerprint`. Only the developer sees the
 `ssh` object (`host`, `port`, `user`) and `web_url` while ready. Device accounts only see their own device.
 Developer accounts see the open unclaimed queue and their own sessions.
-The developer console allows renaming a device after a support session has
-reached ready and ended. Nicknames are private to the signed-in developer and
+The developer console allows renaming a device in a visible active request or in the previously supported device list. Nicknames are private to the signed-in developer and
 follow the enrolled device ID. They are stored in
 `<KNOCK_STATE_FILE>.device-aliases.json` when state persistence is configured.
 The nickname routes use the same developer bearer token as the device list.
@@ -111,6 +111,8 @@ reached ready and ended. Each developer has a separate session and key. A develo
 A device may optionally report a custom relay host, which must be an IP
 literal or DNS name. Omission uses `KNOCK_SSH_HOST`. No response fields
 contain relay credentials.
+
+For a developer offer, optional UTC RFC 3339 `received_at` records the first VOS receipt. The receipt alone leaves the session awaiting approval. An unavailable owned offer returns 404 `session_not_found`. A request of the wrong type or state returns 409 `invalid_state`. An empty repeat after the receipt returns 204.
 
 Active states are `pending`, `requested`, `approved` and `ready`.
 `denied`, `ended` and `expired` are terminal. The device heartbeats

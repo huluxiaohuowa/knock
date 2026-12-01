@@ -390,3 +390,49 @@ func TestDeveloperLogoutRevokesOnlyCurrentSession(t *testing.T) {
 	request(http.MethodGet, "/preferences", token, 401)
 	request(http.MethodGet, "/preferences", another, 200)
 }
+
+func TestAliasWhileWaitingAndDeviceRecency(t *testing.T) {
+	now := time.Now()
+	older := now.Add(-time.Hour)
+	newer := now.Add(-time.Minute)
+	a := &api{
+		developers: map[string]string{"alice": "alice-token", "bob": "bob-token"},
+		devices:    map[string]string{"fresh": "fresh-token", "a": "a-token", "z": "z-token"},
+		sessions: map[string]session{
+			"fresh-session": {DeviceID: "fresh", Initiator: "customer", State: "pending", ExpiresAt: now.Add(time.Minute)},
+			"a-history":     {DeviceID: "a", DeveloperID: "alice", State: "ended", ReadyAt: &older},
+			"z-history":     {DeviceID: "z", DeveloperID: "alice", State: "ended", ReadyAt: &newer},
+		},
+		now: func() time.Time { return now },
+	}
+	h := a.routes()
+	do := func(method, suffix, token, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, basePath+suffix, bytes.NewBufferString(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: got %d want %d: %s", suffix, w.Code, status, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	do(http.MethodPut, "/devices/fresh/alias", "alice-token", `{"alias":"Workshop"}`, 204)
+	if got := do(http.MethodGet, "/device-aliases", "alice-token", "", 200); got != "{\"fresh\":\"Workshop\"}\n" {
+		t.Fatal(got)
+	}
+	if got := do(http.MethodGet, "/device-aliases", "bob-token", "", 200); got != "{}\n" {
+		t.Fatal(got)
+	}
+	if got := do(http.MethodGet, "/devices", "alice-token", "", 200); got != "[\"z\",\"a\"]\n" {
+		t.Fatal(got)
+	}
+	offer := session{ID: "offer", DeviceID: "fresh", DeveloperID: "alice", Initiator: "developer", State: "requested", ExpiresAt: now.Add(time.Minute)}
+	a.sessions["offer"] = offer
+	do(http.MethodPost, "/offer/received", "a-token", "", 404)
+	do(http.MethodPost, "/offer/received", "fresh-token", "", 204)
+	do(http.MethodPost, "/offer/received", "fresh-token", "", 204)
+	if saved := a.sessions["offer"]; saved.State != "requested" || saved.ReceivedAt == nil || !saved.ReceivedAt.Equal(now) {
+		t.Fatalf("incorrect offer receipt: %#v", saved)
+	}
+}

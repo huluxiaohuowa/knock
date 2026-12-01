@@ -49,7 +49,9 @@
 
       <aside
         class="sidebar"
-        :class="{ 'mobile-open': isMobile && sidebarOpen }"
+        id="knock-sidebar"
+        :class="{ 'mobile-open': isMobile && sidebarOpen, 'support-sidebar': onSupportPage }"
+        :style="onSupportPage && !isMobile ? { '--sidebar-width': sidebarDisplayWidth + 'px' } : undefined"
       >
         <nav class="sidebar-nav">
           <router-link
@@ -94,6 +96,14 @@
         </nav>
         <div id="knock-support-sidebar"></div>
       </aside>
+      <div v-if="onSupportPage && !isMobile" class="sidebar-resizer" role="separator" tabindex="0"
+        aria-orientation="vertical" aria-controls="knock-sidebar"
+        :aria-label="supportText('Support sidebar width', '协助侧栏宽度')"
+        :aria-valuemin="minSidebarWidth" :aria-valuemax="maxSidebarWidth" :aria-valuenow="sidebarDisplayWidth"
+        :class="{ dragging: sidebarDrag !== null }"
+        @pointerdown="startSidebarResize" @pointermove="moveSidebarResize"
+        @pointerup="finishSidebarResize" @pointercancel="finishSidebarResize" @lostpointercapture="finishSidebarResize"
+        @keydown="resizeSidebarWithKeys"></div>
 
       <main id="content">
         <router-view></router-view>
@@ -105,7 +115,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { useDark } from '@vueuse/core'
+import { useDark, useWindowSize } from '@vueuse/core'
 import { Moon, Sunny } from '@element-plus/icons-vue'
 import GitHubIcon from './assets/icons/github.svg?component'
 import knockLogo from './assets/knock.png'
@@ -117,6 +127,56 @@ const supportLabel = computed(() => supportText('Remote support', '远程协助'
 const route = useRoute()
 const isDark = useDark()
 const { isMobile } = useResponsive()
+const onSupportPage = computed(() => route.path === '/support')
+const { width: viewportWidth } = useWindowSize()
+const minSidebarWidth = 240
+const maxSidebarWidth = computed(() => Math.max(minSidebarWidth, Math.min(560, viewportWidth.value - 350)))
+const sidebarStorageKey = 'knock.support-sidebar-width'
+function readSidebarWidth() {
+  try {
+    const saved = Number(localStorage.getItem(sidebarStorageKey))
+    if (Number.isFinite(saved) && saved >= minSidebarWidth) return saved
+  } catch { /* Storage can be disabled by the browser. */ }
+  return 320
+}
+const sidebarWidth = ref(readSidebarWidth())
+function clampSidebarWidth(width: number) {
+  return Math.round(Math.max(minSidebarWidth, Math.min(maxSidebarWidth.value, width)))
+}
+const sidebarDisplayWidth = computed(() => clampSidebarWidth(sidebarWidth.value))
+const sidebarDrag = ref<{ pointer: number; x: number; width: number } | null>(null)
+
+function saveSidebarWidth() {
+  try { localStorage.setItem(sidebarStorageKey, String(sidebarWidth.value)) }
+  catch { /* The current layout still works without storage. */ }
+}
+function startSidebarResize(event: PointerEvent) {
+  if (event.button !== 0) return
+  const target = event.currentTarget as HTMLElement
+  target.setPointerCapture(event.pointerId)
+  sidebarDrag.value = { pointer: event.pointerId, x: event.clientX, width: sidebarDisplayWidth.value }
+  event.preventDefault()
+}
+function moveSidebarResize(event: PointerEvent) {
+  const drag = sidebarDrag.value
+  if (drag?.pointer === event.pointerId) sidebarWidth.value = clampSidebarWidth(drag.width + event.clientX - drag.x)
+}
+function finishSidebarResize(event: PointerEvent) {
+  if (sidebarDrag.value?.pointer !== event.pointerId) return
+  sidebarDrag.value = null
+  saveSidebarWidth()
+}
+function resizeSidebarWithKeys(event: KeyboardEvent) {
+  const sizes: Record<string, number> = {
+    ArrowLeft: sidebarDisplayWidth.value - 16, ArrowRight: sidebarDisplayWidth.value + 16,
+    Home: minSidebarWidth, End: maxSidebarWidth.value,
+  }
+  if (!Object.prototype.hasOwnProperty.call(sizes, event.key)) return
+  event.preventDefault()
+  sidebarWidth.value = clampSidebarWidth(sizes[event.key])
+  saveSidebarWidth()
+}
+
 
 const sidebarOpen = ref(false)
 
@@ -317,6 +377,11 @@ html.dark .theme-switch {
   display: flex;
   flex-direction: column;
 }
+
+.sidebar.support-sidebar { box-sizing: border-box; }
+.sidebar-resizer { flex: 0 0 8px; margin-inline-start: -4px; z-index: 1; cursor: col-resize; touch-action: none; }
+.sidebar-resizer:hover, .sidebar-resizer:focus-visible, .sidebar-resizer.dragging { background: var(--el-color-primary-light-7); outline-offset: -2px; }
+.layout:has(.sidebar-resizer.dragging) { user-select: none; cursor: col-resize; }
 
 .sidebar-nav {
   display: flex;
@@ -521,6 +586,8 @@ html.dark .el-switch {
     transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
     border-right: 1px solid var(--header-border);
   }
+
+  .sidebar.support-sidebar { width: min(320px, 85vw); }
 
   .sidebar.mobile-open {
     transform: translateX(0);

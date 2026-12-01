@@ -47,6 +47,26 @@ func loadDeviceAliases(stateFile string) (map[string]map[string]string, error) {
 	return result, nil
 }
 
+// Alias eligibility includes live requests the developer can see. A nickname
+// does not make the device eligible for a developer-initiated offer.
+func (a *api) canEditDeviceAlias(developer, id string) bool {
+	if a.devices[id] == "" {
+		return false
+	}
+	if a.hasPreviousDevice(developer, id) {
+		return true
+	}
+	for _, s := range a.sessions {
+		if s.DeviceID != id || !active(s.State) {
+			continue
+		}
+		if s.DeveloperID == developer || (s.Initiator == "customer" && s.State == "pending" && s.DeveloperID == "") {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *api) listDeviceAliases(w http.ResponseWriter, r *http.Request) {
 	developer := a.developer(r)
 	if developer == "" {
@@ -57,7 +77,7 @@ func (a *api) listDeviceAliases(w http.ResponseWriter, r *http.Request) {
 	a.expire()
 	result := make(map[string]string)
 	for id, alias := range a.aliases[developer] {
-		if a.devices[id] != "" && a.hasPreviousDevice(developer, id) {
+		if a.canEditDeviceAlias(developer, id) {
 			result[id] = alias
 		}
 	}
@@ -89,7 +109,7 @@ func (a *api) setDeviceAlias(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.expire()
-	if a.devices[id] == "" || !a.hasPreviousDevice(developer, id) {
+	if !a.canEditDeviceAlias(developer, id) {
 		failure(w, http.StatusNotFound, "not_found")
 		return
 	}

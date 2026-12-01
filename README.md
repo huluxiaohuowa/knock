@@ -35,9 +35,11 @@ Select a previously supported device in the left sidebar to offer support. You c
 
 The language button in the console header switches between English and Simplified Chinese. The signed-in account retains its selection on the server across browsers.
 
-In **Supported devices**, choose **Rename** to assign a nickname of up to 48 characters. Leave it blank to show the device ID again. Nicknames are saved on the server for your developer account and follow the existing device enrollment. The console displays the device UUID and applies the nickname to later requests from that device.
+In a request’s details or **Supported devices**, choose **Rename** to assign a nickname of up to 48 characters. Leave it blank to show the device ID again. Nicknames are saved on the server for your developer account and follow the existing device enrollment. The console displays the device UUID and applies the nickname to later requests from that device.
 
 Password sign-in survives refreshing the current browser tab for the lifetime of the login session. Use **Sign out** to end it.
+
+Supported devices are sorted by the most recent successful connection. Drag the sidebar’s right edge to resize it. In session history, choose **Offer support to this device** to target the same device. The console indicates when VOS has read an offer.
 
 ## Install and operate
 
