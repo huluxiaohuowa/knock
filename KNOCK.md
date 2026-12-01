@@ -49,6 +49,28 @@ Knock. The relay port is allocated dynamically per proxy and is closed when
 the session stops. A custom relay for this workflow needs the Knock server's
 same allocation behavior.
 
+## Draining before an upgrade
+
+With an HTTPS ingress already in front of Knock, return HTTP 503 for the
+following POST paths beneath `/api/v1/sessions` during maintenance:
+
+- The base path itself and the `/start-ssh` and `/offer-ssh` suffixes.
+- `/{id}/request-ssh`, `/{id}/approve-ssh`, and the legacy
+  `/{id}/request` and `/{id}/approve` suffixes.
+
+Keep session reads, `/{id}/key-installed`, `/{id}/ssh-ready`, and
+`/{id}/end` reachable. Keep the original FRP listener and all allocated
+relay ports open while sessions drain. Check all accounts through the live
+server's session store for `approved` and `ready` sessions after admission
+has stopped and in-flight requests have returned. A single developer's list
+can omit sessions owned by another developer.
+
+After switching the process, keep admission limited to a test device until
+both a new SSH connection and a VOS HTTPS request succeed through their
+mapped ports. A deployment with direct HTTPS and no way to gate new
+admissions should postpone the production restart. A snapshot of the
+current session list alone leaves a race with a newly approved session.
+
 ## HTTP API
 
 Base path `/api/v1/sessions`. Every request uses `Authorization: Bearer <token>`.

@@ -56,6 +56,27 @@ Supported devices are sorted by the most recent successful connection. Drag the 
 4. Open the **Remote support** page, sign in with an individual account,
    and choose an unclaimed request or a device in your own support history.
 
+## Upgrade without interrupting support
+
+1. Download and check the new release, then run its `frps verify -c frps.toml`
+   against your current configuration. Test the new server separately with
+   separate listeners, test devices, and a separate state directory. Verify
+   both SSH and VOS access before touching the live relay.
+2. At the existing HTTPS ingress, temporarily block the session creation and
+   approval POST routes listed in [the drain procedure](KNOCK.md#draining-before-an-upgrade).
+   Keep the old relay running and leave its TCP listeners and session heartbeats
+   reachable. Wait for in-flight approvals to finish, then let every
+   `approved` or `ready` session end or expire naturally.
+3. While admission is still blocked, check the live session state again.
+   If any support session is still active, or you cannot block new admissions,
+   leave the production process running and postpone the cutover. Once drained,
+   back up the configuration and state, start the new version on the same
+   endpoints, verify HTTPS and both relay paths with a test device, and reopen
+   general admission. Keep the previous build ready for rollback.
+
+Restarting an FRP process closes the TCP connections it owns. Drain the old
+process before every in-place upgrade, including rollback.
+
 Knock follows upstream [FRP](https://github.com/fatedier/frp) under the
 Apache 2.0 license. Server releases are independent of VOS App packages.
 

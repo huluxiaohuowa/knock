@@ -37,3 +37,4 @@
 
 Operational procedures for agents are in `doc/agents/`:
 - `doc/agents/release.md` - Release process
+- [Upgrade without interrupting support](README.md#upgrade-without-interrupting-support) - Apply to production deployments and rollbacks, including t0. Stage and verify the next image separately. Gate new admissions and wait for all existing support sessions to end before restarting the live relay.
