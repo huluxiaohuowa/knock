@@ -2,7 +2,7 @@ name: Knock server release
 
 on:
   push:
-    tags: ['knock-v*', 'v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+[+]knock']
+    tags: ['knock-v*', 'v*']
   schedule:
     - cron: '17 2 1 * *'
   workflow_dispatch:
@@ -40,12 +40,15 @@ jobs:
             echo "version=snapshot-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        if: steps.release.outputs.version != ''
         with:
           go-version-file: go.mod
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: steps.release.outputs.version != ''
         with:
           node-version: '22'
       - name: Build the support console
+        if: steps.release.outputs.version != ''
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
@@ -79,7 +82,7 @@ jobs:
               cp "$stage/frps" image/
               docker buildx build --load --provenance=false --sbom=false --platform "linux/$arch" \
                 --file dockerfiles/Dockerfile-for-release --tag "$image" image/
-              docker push "$image"
+              timeout 180 docker push "$image"
               docker manifest inspect "$image" >/dev/null
             fi
             cp LICENSE KNOCK.md README.md README_zh.md "$stage/"
