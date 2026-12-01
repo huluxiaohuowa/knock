@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"strings"
@@ -32,6 +33,7 @@ import (
 	"github.com/fatedier/frp/pkg/util/log"
 	"github.com/fatedier/frp/pkg/util/version"
 	"github.com/fatedier/frp/server"
+	knockweb "github.com/fatedier/frp/web/frps"
 )
 
 var (
@@ -132,7 +134,8 @@ func runServer(cfg *v1.ServerConfig) error {
 		defer listener.Close()
 		defer control.Close()
 		go func() {
-			if err := control.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			frontend, _ := fs.Sub(knockweb.EmbedFS, "dist")
+			if err := knock.Serve(listener, control, frontend); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Errorf("Knock API stopped: %v", err)
 			}
 		}()

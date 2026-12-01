@@ -1,0 +1,104 @@
+package knock
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+type loginSession struct {
+	id      string
+	expires time.Time
+}
+
+type developerLogin struct {
+	mu        sync.Mutex
+	passwords map[string]string
+	sessions  map[string]loginSession
+}
+
+func loadDeveloperPasswords(path string) (*developerLogin, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("cannot read the Knock developer password file")
+	}
+	var values map[string]string
+	if json.Unmarshal(raw, &values) != nil || len(values) == 0 {
+		return nil, errors.New("invalid Knock developer password file")
+	}
+	for id, hash := range values {
+		cost, err := bcrypt.Cost([]byte(hash))
+		if !identityID.MatchString(id) || err != nil || cost < 10 || cost > 14 {
+			return nil, errors.New("invalid Knock developer account or bcrypt hash")
+		}
+	}
+	return &developerLogin{passwords: values, sessions: make(map[string]loginSession)}, nil
+}
+
+func (a *api) developer(r *http.Request) string {
+	if id := identity(r, a.developers); id != "" {
+		return id
+	}
+	if a.login == nil {
+		return ""
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || len(token) != 64 {
+		return ""
+	}
+	a.login.mu.Lock()
+	defer a.login.mu.Unlock()
+	session := a.login.sessions[token]
+	if !a.now().Before(session.expires) {
+		delete(a.login.sessions, token)
+		return ""
+	}
+	return session.id
+}
+
+func (a *api) loginDeveloper(w http.ResponseWriter, r *http.Request) {
+	if a.login == nil {
+		failure(w, http.StatusNotFound, "login_unavailable")
+		return
+	}
+	var input struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !parseBody(w, r, &input) {
+		return
+	}
+	hash, found := a.login.passwords[input.Username]
+	if !found || bcrypt.CompareHashAndPassword([]byte(hash), []byte(input.Password)) != nil {
+		failure(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	a.login.mu.Lock()
+	defer a.login.mu.Unlock()
+	now := a.now()
+	for token, session := range a.login.sessions {
+		if !now.Before(session.expires) {
+			delete(a.login.sessions, token)
+		}
+	}
+	if len(a.login.sessions) >= 256 {
+		failure(w, http.StatusServiceUnavailable, "login_capacity")
+		return
+	}
+	var secret [32]byte
+	rand.Read(secret[:])
+	token := hex.EncodeToString(secret[:])
+	a.login.sessions[token] = loginSession{id: input.Username, expires: now.Add(8 * time.Hour)}
+	writeJSON(w, http.StatusOK, map[string]string{"access_token": token, "developer_id": input.Username})
+}

@@ -34,7 +34,7 @@ func parseBody(w http.ResponseWriter, r *http.Request, value any) bool {
 }
 
 func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
-	developer := identity(r, a.developers)
+	developer := a.developer(r)
 	if developer == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -153,7 +153,7 @@ func (a *api) offerSSH(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) initSSH(w http.ResponseWriter, r *http.Request, offer bool) {
-	device, developer := identity(r, a.devices), identity(r, a.developers)
+	device, developer := identity(r, a.devices), a.developer(r)
 	if (!offer && device == "") || (offer && developer == "") {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return

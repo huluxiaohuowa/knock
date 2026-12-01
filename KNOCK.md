@@ -100,3 +100,22 @@ Knock 基于 FRP v0.72.0。原有 `frps.toml` 和启动命令可沿用。协助 
 可复制 SSH 命令，并在启用 Web 映射时打开 VOS 页面。SSH 私钥留在开发者电脑。
 中继端口在 `28000–38000/TCP` 中为本次会话分配，结束后释放。
 接口方法、字段、权限、状态和错误码见上表。
+
+## Direct HTTPS and releases
+
+Use `KNOCK_TLS_CERT_FILE` and `KNOCK_TLS_KEY_FILE` to serve TLS directly on
+`KNOCK_LISTEN`, with the developer console at `/support/#/support`. The
+certificate may use an IP SAN. Plain HTTP is available only on loopback for
+deployment behind an HTTPS ingress. The direct listener exposes the support
+API and console assets only.
+
+Configure developer login in `KNOCK_PASSWORDS_FILE` as a private JSON map
+from username to bcrypt password hash. Keep the initial administrator
+password in deployment configuration. Each login receives an independent
+eight-hour bearer token. The token-file and password-file account IDs
+identify developers across sessions.
+
+The **Knock server release** workflow builds both Linux architectures
+monthly and on demand. Push a `knock-vMAJOR.MINOR.PATCH` tag to publish
+signed-off binaries and checksums to GitHub Releases. The server has its
+own release flow and no VOS App Store packaging step.

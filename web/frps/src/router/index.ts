@@ -44,4 +44,8 @@ const router = createRouter({
   ],
 })
 
+if (window.location.pathname.startsWith('/support/')) {
+  router.beforeEach(to => to.path === '/support' ? true : '/support')
+}
+
 export default router

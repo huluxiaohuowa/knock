@@ -61,6 +61,7 @@
             {{ supportLabel }}
           </router-link>
           <router-link
+            v-if="!supportOnly"
             to="/"
             class="sidebar-link"
             :class="{ active: route.path === '/' }"
@@ -69,6 +70,7 @@
             Overview
           </router-link>
           <router-link
+            v-if="!supportOnly"
             to="/clients"
             class="sidebar-link"
             :class="{ active: route.path.startsWith('/clients') }"
@@ -77,6 +79,7 @@
             Clients
           </router-link>
           <router-link
+            v-if="!supportOnly"
             to="/proxies"
             class="sidebar-link"
             :class="{
@@ -107,6 +110,7 @@ import GitHubIcon from './assets/icons/github.svg?component'
 import knockLogo from './assets/knock.png'
 import { useResponsive } from './composables/useResponsive'
 
+const supportOnly = window.location.pathname.startsWith('/support/')
 const supportLabel = navigator.language.startsWith('zh') ? '远程协助' : 'Remote support'
 const route = useRoute()
 const isDark = useDark()

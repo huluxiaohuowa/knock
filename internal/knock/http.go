@@ -53,6 +53,7 @@ type api struct {
 	stateFile  string
 	sshHost    string
 	now        func() time.Time
+	login      *developerLogin
 }
 
 func Listen() (net.Listener, *http.Server, error) {
@@ -60,17 +61,31 @@ func Listen() (net.Listener, *http.Server, error) {
 	if addr == "" {
 		return nil, nil, nil
 	}
+	tlsConfig, err := controlTLS()
+	if err != nil {
+		return nil, nil, err
+	}
 	endpoint, err := netip.ParseAddrPort(addr)
-	if err != nil || !endpoint.Addr().IsLoopback() || endpoint.Port() == 0 {
-		return nil, nil, errors.New("KNOCK_LISTEN must be a loopback IP and nonzero port")
+	if err != nil || endpoint.Port() == 0 {
+		return nil, nil, errors.New("KNOCK_LISTEN must be an IP and nonzero port")
+	}
+	if tlsConfig == nil && !endpoint.Addr().IsLoopback() {
+		return nil, nil, errors.New("Knock requires TLS for non-loopback listeners")
 	}
 	devices, err := loadIdentities(os.Getenv("KNOCK_DEVICES_FILE"), "device", os.Getenv("KNOCK_DEVICE_TOKEN"))
 	if err != nil {
 		return nil, nil, err
 	}
-	developers, err := loadIdentities(os.Getenv("KNOCK_DEVELOPERS_FILE"), "developer", os.Getenv("KNOCK_DEVELOPER_TOKEN"))
+	login, err := loadDeveloperPasswords(os.Getenv("KNOCK_PASSWORDS_FILE"))
 	if err != nil {
 		return nil, nil, err
+	}
+	var developers map[string]string
+	if login == nil || os.Getenv("KNOCK_DEVELOPERS_FILE") != "" || os.Getenv("KNOCK_DEVELOPER_TOKEN") != "" {
+		developers, err = loadIdentities(os.Getenv("KNOCK_DEVELOPERS_FILE"), "developer", os.Getenv("KNOCK_DEVELOPER_TOKEN"))
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	seen := make(map[string]bool, len(devices)+len(developers))
 	for _, identities := range []map[string]string{devices, developers} {
@@ -95,11 +110,11 @@ func Listen() (net.Listener, *http.Server, error) {
 		return nil, nil, err
 	}
 	control := &api{
-		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions,
+		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login,
 		sshHost: host, now: func() time.Time { return time.Now().UTC() },
 	}
 	return listener, &http.Server{
-		Handler: control.routes(), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
+		TLSConfig: tlsConfig, Handler: control.routes(), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
 	}, nil
 }
@@ -107,6 +122,7 @@ func Listen() (net.Listener, *http.Server, error) {
 func (a *api) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+basePath, a.list)
+	mux.HandleFunc("POST "+basePath+"/login", a.loginDeveloper)
 	mux.HandleFunc("GET "+basePath+"/devices", a.previousDevices)
 	mux.HandleFunc("POST "+basePath, a.create)
 	mux.HandleFunc("POST "+basePath+"/start-ssh", a.startSSH)
@@ -156,7 +172,7 @@ func emptyBody(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (a *api) list(w http.ResponseWriter, r *http.Request) {
-	device, developer := identity(r, a.devices), identity(r, a.developers)
+	device, developer := identity(r, a.devices), a.developer(r)
 	if device == "" && developer == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -196,7 +212,7 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		device, developer := identity(r, a.devices), identity(r, a.developers)
+		device, developer := identity(r, a.devices), a.developer(r)
 		if (developerRole && developer == "") || (!developerRole && device == "") {
 			failure(w, http.StatusUnauthorized, "unauthorized")
 			return
@@ -263,7 +279,7 @@ func (a *api) hasPreviousDevice(developer, device string) bool {
 }
 
 func (a *api) previousDevices(w http.ResponseWriter, r *http.Request) {
-	developer := identity(r, a.developers)
+	developer := a.developer(r)
 	if developer == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return

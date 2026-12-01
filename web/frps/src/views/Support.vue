@@ -25,6 +25,9 @@ const device = ref('')
 const session = computed(() => sessions.value.find(item => item.id === selected.value))
 const pending = computed(() => sessions.value.filter(item => item.initiator === 'customer' && item.state === 'pending'))
 const credential = ref('')
+const username = ref('admin')
+const password = ref('')
+const tokenMode = ref(false)
 const token = ref('')
 const publicKey = ref('')
 const duration = ref(30)
@@ -93,10 +96,27 @@ async function refresh() {
   }
 }
 
-function connect() {
-  token.value = credential.value.trim()
-  credential.value = ''
-  void refresh()
+async function connect() {
+  if (tokenMode.value) {
+    token.value = credential.value.trim()
+    credential.value = ''
+    await refresh()
+    return
+  }
+  try {
+    loading.value = true
+    const signedIn = await api<{access_token: string}>('/login', {
+      username: username.value.trim(), password: password.value,
+    })
+    token.value = signedIn.access_token
+    error.value = ''
+  } catch (cause) {
+    error.value = String(cause)
+  } finally {
+    password.value = ''
+    loading.value = false
+  }
+  await refresh()
 }
 
 function isPublicKey(value: string) {
@@ -175,10 +195,21 @@ onUnmounted(() => clearInterval(clock))
 
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <form v-if="!token || (error && !session)" class="panel" @submit.prevent="connect">
-      <label for="knock-token">{{ t('Developer access token', '开发者访问令牌') }}</label>
-      <div class="controls">
+      <template v-if="!tokenMode">
+        <label for="knock-username">{{ t('Username', '账号') }}</label>
+        <input id="knock-username" v-model.trim="username" autocomplete="username" required>
+        <label for="knock-password">{{ t('Password', '密码') }}</label>
+        <input id="knock-password" v-model="password" type="password" autocomplete="current-password" required>
+      </template>
+      <template v-else>
+        <label for="knock-token">{{ t('Developer access token', '开发者访问令牌') }}</label>
         <input id="knock-token" v-model="credential" type="password" autocomplete="off" required>
-        <button>{{ t('Open support list', '打开协助列表') }}</button>
+      </template>
+      <div class="controls">
+        <button :disabled="loading">{{ t('Open support list', '打开协助列表') }}</button>
+        <button type="button" class="queue-item" @click="tokenMode = !tokenMode">
+          {{ tokenMode ? t('Use password', '使用密码') : t('Use token', '使用令牌') }}
+        </button>
       </div>
     </form>
 
