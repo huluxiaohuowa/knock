@@ -138,3 +138,5 @@ The **Knock server release** workflow builds both Linux architectures
 monthly and on demand. Push a `knock-vMAJOR.MINOR.PATCH` tag to publish
 signed-off binaries and checksums to GitHub Releases. The server has its
 own release flow and no VOS App Store packaging step.
+
+The device readiness request may include `users` with the authorized `vos_support` account. `user` remains the first account for older clients. The developer response exposes the optional list as `ssh.users`.

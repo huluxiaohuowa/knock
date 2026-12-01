@@ -203,3 +203,22 @@ func TestDeveloperLanguagePreferenceIsPrivateAndPersists(t *testing.T) {
 		t.Fatal("another developer could see the preference")
 	}
 }
+
+func TestReportedSSHAccounts(t *testing.T) {
+	for _, tc := range []struct {
+		user  string
+		users []string
+		valid bool
+	}{
+		{"legacy", nil, true},
+		{"vos_support", []string{"vos_support"}, true},
+		{"ictrek", []string{"ictrek"}, false},
+		{"root", nil, false},
+		{"ictrek", []string{"vivibit", "ictrek"}, false},
+		{"vivibit", []string{"vivibit", "vivibit"}, false},
+	} {
+		if got := validReportedUsers(tc.user, tc.users); got != tc.valid {
+			t.Errorf("validReportedUsers(%q, %v) = %v, want %v", tc.user, tc.users, got, tc.valid)
+		}
+	}
+}

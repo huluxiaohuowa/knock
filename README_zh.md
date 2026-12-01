@@ -40,3 +40,5 @@ Knock 是自托管的远程协助中继和开发者协助台。配合
 
 Knock 基于 Apache 2.0 许可的 [FRP](https://github.com/fatedier/frp)，独立在
 GitHub 发布，设备端 V-Knock 按 VOS 应用流程交付。
+
+同一会话授权多个设备账号时，协助台分别显示每个账号的 SSH 命令。

@@ -12,7 +12,7 @@ interface Session {
   state: string
   duration_minutes?: number
   expires_at: string
-  ssh?: { host: string; port: number; user: string }
+  ssh?: { host: string; port: number; user: string; users?: string[] }
   web_url?: string
   ssh_key_fingerprint?: string
 }
@@ -49,9 +49,12 @@ function belongsToActiveQueue(item: Session) {
 const availableDevices = computed(() => devices.value)
 
 const canClaim = computed(() => session.value?.initiator === 'customer' && session.value.state === 'pending')
-const sshCommand = computed(() => {
+const sshCommands = computed(() => {
   const ssh = session.value?.ssh
-  return ssh ? `ssh -p ${ssh.port} ${ssh.user}@${ssh.host}` : ''
+  if (!ssh) return []
+  return (ssh.users?.length ? ssh.users : [ssh.user]).map(user => ({
+    user, command: `ssh -p ${ssh.port} ${user}@${ssh.host}`,
+  }))
 })
 const remaining = computed(() => {
   if (!session.value || !active.value) return ''
@@ -242,9 +245,9 @@ async function requestSupport() {
 }
 
 const copyState = ref('')
-async function copySSH() {
+async function copySSH(command: string) {
   try {
-    await navigator.clipboard.writeText(sshCommand.value)
+    await navigator.clipboard.writeText(command)
     copyState.value = t('Copied', '已复制')
   } catch {
     copyState.value = t('Select and copy the command', '请手动选择并复制命令')
@@ -381,15 +384,17 @@ onUnmounted(() => clearInterval(clock))
           <dt>{{ t('SSH key fingerprint', 'SSH 公钥指纹') }}</dt><dd>{{ session.ssh_key_fingerprint }}</dd>
         </div>
       </dl>
-      <div v-if="sshCommand" class="connection">
+      <div v-if="sshCommands.length" class="connection">
         <dl v-if="session.ssh" class="addresses">
           <div><dt>{{ t('Server', '服务器') }}</dt><dd>{{ session.ssh.host }}</dd></div>
           <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ session.ssh.port }}</dd></div>
-          <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ session.ssh.user }}</dd></div>
+          <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ sshCommands.map(entry => entry.user).join(', ') }}</dd></div>
           <div v-if="session.web_url"><dt>{{ t('VOS address', 'VOS 地址') }}</dt><dd>{{ session.web_url }}</dd></div>
         </dl>
-        <code>{{ sshCommand }}</code>
-        <button type="button" @click="copySSH">{{ t('Copy SSH command', '复制 SSH 命令') }}</button>
+        <div v-for="entry in sshCommands" :key="entry.user" class="ssh-command">
+          <code>{{ entry.command }}</code>
+          <button type="button" @click="copySSH(entry.command)">{{ t('Copy SSH command', '复制 SSH 命令') }}</button>
+        </div>
         <span role="status">{{ copyState }}</span>
         <a v-if="session.web_url" :href="session.web_url" target="_blank" rel="noopener noreferrer">
           {{ t('Open VOS', '打开 VOS 页面') }}
@@ -529,4 +534,5 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--el-color-
 .offer-overlay .offer-panel { width: min(100%, 620px); max-height: 90dvh; overflow: auto; border-color: var(--header-border); }
 .offer-overlay .language-button { color: var(--text-primary); }
 .offer-overlay .controls { align-items: end; }
+.ssh-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 </style>

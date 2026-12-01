@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,9 +21,10 @@ var (
 )
 
 type sshConnection struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
-	User string `json:"user"`
+	Host  string   `json:"host"`
+	Port  int      `json:"port"`
+	User  string   `json:"user"`
+	Users []string `json:"users,omitempty"`
 }
 
 func parseBody(w http.ResponseWriter, r *http.Request, value any) bool {
@@ -90,16 +92,17 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Port    int    `json:"port"`
-		User    string `json:"user"`
-		Host    string `json:"host,omitempty"`
-		WebPort int    `json:"web_port"`
+		Port    int      `json:"port"`
+		User    string   `json:"user"`
+		Users   []string `json:"users,omitempty"`
+		Host    string   `json:"host,omitempty"`
+		WebPort int      `json:"web_port"`
 	}
 	if !parseBody(w, r, &req) {
 		return
 	}
 	if req.Port < 28000 || req.Port > 38000 || req.WebPort < 28000 || req.WebPort > 38000 ||
-		req.WebPort == req.Port || !sshUser.MatchString(req.User) || req.User == "root" ||
+		req.WebPort == req.Port || !validReportedUsers(req.User, req.Users) ||
 		(req.Host != "" && !validSSHHost(req.Host)) {
 		failure(w, http.StatusBadRequest, "invalid_ssh_endpoint")
 		return
@@ -108,7 +111,7 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 	if req.Host != "" {
 		host = req.Host
 	}
-	endpoint := sshConnection{Host: host, Port: req.Port, User: req.User}
+	endpoint := sshConnection{Host: host, Port: req.Port, User: req.User, Users: req.Users}
 	webURL := "https://" + net.JoinHostPort(host, strconv.Itoa(req.WebPort))
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -116,7 +119,8 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.State == "ready" && s.SSH != nil && *s.SSH == endpoint && s.WebURL == webURL {
+	if s.State == "ready" && s.SSH != nil && s.SSH.Host == endpoint.Host && s.SSH.Port == endpoint.Port &&
+		s.SSH.User == endpoint.User && slices.Equal(s.SSH.Users, endpoint.Users) && s.WebURL == webURL {
 		s.sshSeenAt = a.now()
 		a.sessions[s.ID] = s
 		w.WriteHeader(http.StatusNoContent)
@@ -134,6 +138,24 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 	s.ReadyAt = &now
 	s.sshSeenAt = now
 	a.respond(w, http.StatusNoContent, s)
+}
+
+func validReportedUsers(user string, users []string) bool {
+	if !sshUser.MatchString(user) || user == "root" || len(users) > 2 {
+		return false
+	}
+	if len(users) == 0 {
+		return true
+	}
+	if users[0] != user {
+		return false
+	}
+	for _, name := range users {
+		if name != "vos_support" {
+			return false
+		}
+	}
+	return len(users) == 1 || users[0] != users[1]
 }
 
 func parseSSHKey(raw string) ssh.PublicKey {

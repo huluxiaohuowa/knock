@@ -50,3 +50,5 @@ The language button in the console header switches between English and Simplifie
 
 Knock follows upstream [FRP](https://github.com/fatedier/frp) under the
 Apache 2.0 license. Server releases are independent of VOS App packages.
+
+The developer console lists a separate SSH command for every eligible device account authorized by the session.
