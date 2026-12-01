@@ -381,6 +381,11 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 
 	// Start port-manager cleanup workers only after all fallible steps have succeeded.
 	svr.rc.TCPPortManager = ports.NewManager("tcp", cfg.ProxyBindAddr, cfg.AllowPorts)
+	if path := os.Getenv("KNOCK_RELAY_STATE_FILE"); path != "" {
+		svr.rc.TCPPortManager.SetSupportLeases(func(now time.Time) (map[string]ports.SupportLease, error) {
+			return ports.LoadSupportLeases(path, cfg.BindPort, now)
+		})
+	}
 	svr.rc.UDPPortManager = ports.NewManager("udp", cfg.ProxyBindAddr, cfg.AllowPorts)
 	svr.rc.TCPGroupCtl = group.NewTCPGroupCtl(svr.rc.TCPPortManager)
 

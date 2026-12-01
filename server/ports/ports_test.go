@@ -96,6 +96,44 @@ func TestSupportPortsSurviveReconnect(t *testing.T) {
 	require.Equal(t, webPort, got)
 }
 
+func TestPersistedSupportPortsAreNotReassignedDuringOfflinePeriod(t *testing.T) {
+	ssh, web := freeTCPPort(t), freeTCPPort(t)
+	for web == ssh {
+		web = freeTCPPort(t)
+	}
+	clk := clocktesting.NewFakeClock(time.Now())
+	expires := clk.Now().Add(2 * time.Hour)
+	pm := newManagerWithClock("tcp", "127.0.0.1", []types.PortsRange{{Single: ssh}, {Single: web}}, clk)
+	pm.SetSupportLeases(func(now time.Time) (map[string]SupportLease, error) {
+		if !now.Before(expires) {
+			return nil, nil
+		}
+		return map[string]SupportLease{
+			"knock-test":     {Port: ssh, Token: "fixture"},
+			"knock-test-web": {Port: web, Token: "fixture"},
+		}, nil
+	})
+	clk.Step(time.Hour)
+	_, err := pm.Acquire("normal", 0)
+	require.ErrorIs(t, err, ErrNoAvailablePort)
+	_, err = pm.Acquire("normal", web)
+	require.ErrorIs(t, err, ErrPortAlreadyUsed)
+	_, err = pm.AcquireSupport("knock-test", "", MinPort, MaxPort)
+	require.ErrorIs(t, err, ErrSupportLease)
+	for name, target := range map[string]int{"knock-test": ssh, "knock-test-web": web} {
+		actual, err := pm.AcquireSupport(name, "fixture", MinPort, MaxPort)
+		require.NoError(t, err)
+		require.Equal(t, target, actual)
+		pm.Release(actual)
+	}
+	clk.Step(time.Hour)
+	_, err = pm.AcquireSupport("knock-test", "fixture", MinPort, MaxPort)
+	require.ErrorIs(t, err, ErrSupportLease)
+	actual, err := pm.Acquire("normal", ssh)
+	require.NoError(t, err)
+	require.Equal(t, ssh, actual)
+}
+
 func (pm *Manager) hasReservedPort(name string) bool {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()

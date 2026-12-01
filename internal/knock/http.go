@@ -35,6 +35,7 @@ type session struct {
 	Initiator         string         `json:"initiator,omitempty"`
 	DurationMinutes   int            `json:"duration_minutes,omitempty"`
 	RelayPort         int            `json:"relay_port,omitempty"`
+	ResumeSupported   bool           `json:"resume_supported,omitempty"`
 	CreatedAt         time.Time      `json:"created_at"`
 	RespondBy         time.Time      `json:"respond_by"`
 	ExpiresAt         time.Time      `json:"expires_at"`
@@ -47,6 +48,7 @@ type session struct {
 	WebURL            string         `json:"web_url,omitempty"`
 	ForgottenDevice   bool           `json:"forgotten_device,omitempty"`
 	sshSeenAt         time.Time
+	resumeToken       string
 }
 
 type api struct {
@@ -59,6 +61,7 @@ type api struct {
 	relayPortFile    string
 	operatorToken    string
 	keepLiveSessions bool
+	resumeEnabled    bool
 	now              func() time.Time
 	login            *developerLogin
 	locales          map[string]string
@@ -114,6 +117,10 @@ func Listen() (net.Listener, *http.Server, error) {
 	relayPortFile := os.Getenv("KNOCK_RELAY_PORT_FILE")
 	operatorToken := os.Getenv("KNOCK_OPERATOR_TOKEN")
 	keepLiveSessions := os.Getenv("KNOCK_CONTROL_ONLY") == "1"
+	resumeEnabled := os.Getenv("KNOCK_RESUME_ENABLED") == "1"
+	if resumeEnabled && (!keepLiveSessions || relayPortFile == "") {
+		return nil, nil, errors.New("resumable support requires standalone control and relay rotation")
+	}
 	if keepLiveSessions && stateFile == "" {
 		return nil, nil, errors.New("standalone Knock control requires KNOCK_STATE_FILE")
 	}
@@ -128,6 +135,13 @@ func Listen() (net.Listener, *http.Server, error) {
 	sessions, err := loadSessionsAt(stateFile, keepLiveSessions, time.Now().UTC())
 	if err != nil {
 		return nil, nil, err
+	}
+	if resumeEnabled {
+		if _, err := os.Stat(stateFile); errors.Is(err, os.ErrNotExist) {
+			if err := writeSessions(stateFile, sessions); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	locales, err := loadDeveloperLocales(stateFile)
 	if err != nil {
@@ -147,7 +161,7 @@ func Listen() (net.Listener, *http.Server, error) {
 	}
 	control := &api{
 		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales, aliases: aliases, uuids: uuids,
-		relayPortFile: relayPortFile, keepLiveSessions: keepLiveSessions,
+		relayPortFile: relayPortFile, keepLiveSessions: keepLiveSessions, resumeEnabled: resumeEnabled,
 		operatorToken: operatorToken,
 		sshHost:       host, now: func() time.Time { return time.Now().UTC() },
 	}
@@ -181,6 +195,7 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("POST "+basePath+"/{id}/request-ssh", a.requestSSH)
 	mux.HandleFunc("POST "+basePath+"/{id}/key-installed", a.keyInstalled)
 	mux.HandleFunc("POST "+basePath+"/{id}/ssh-ready", a.sshReady)
+	mux.HandleFunc("POST "+basePath+"/{id}/resume", a.resume)
 	mux.HandleFunc("POST "+basePath+"/{id}/request", a.change(true, "pending", "requested"))
 	mux.HandleFunc("POST "+basePath+"/{id}/approve", a.change(false, "requested", "approved"))
 	mux.HandleFunc("POST "+basePath+"/{id}/deny", a.change(false, "requested", "denied"))
@@ -234,6 +249,8 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 	for _, s := range a.sessions {
 		if device != "" && s.DeviceID == device {
 			s.SSH, s.WebURL = nil, ""
+			s.ResumeSupported = a.resumeEnabled && s.RelayPort != 0 &&
+				(s.State == "approved" || s.resumeToken != "" && liveRelay(s.State))
 		} else if developer == "" || (s.DeveloperID != developer &&
 			!(s.State == "pending" && s.DeveloperID == "" && a.devices[s.DeviceID] != "")) {
 			continue
@@ -438,7 +455,11 @@ func (a *api) developerPreferences(w http.ResponseWriter, r *http.Request) {
 }
 
 func active(state string) bool {
-	return state == "pending" || state == "requested" || state == "approved" || state == "ready"
+	return state == "pending" || state == "requested" || state == "approved" || liveRelay(state)
+}
+
+func liveRelay(state string) bool {
+	return state == "ready" || state == "reconnecting"
 }
 
 func validSSHHost(host string) bool {

@@ -67,6 +67,7 @@ const relayHeartbeatTimeout = 10 * time.Second
 type storedSession struct {
 	session
 	HeartbeatAt *time.Time `json:"relay_heartbeat_at,omitempty"`
+	ResumeToken string     `json:"relay_resume_token,omitempty"`
 }
 
 func loadSessionsAt(path string, keepLive bool, now time.Time) (map[string]session, error) {
@@ -87,11 +88,14 @@ func loadSessionsAt(path string, keepLive bool, now time.Time) (map[string]sessi
 	}
 	for id, record := range stored {
 		s := record.session
-		if s.State == "ready" {
+		s.resumeToken = record.ResumeToken
+		if liveRelay(s.State) {
 			// Only a separate control program can restart without taking down FRP.
 			if keepLive && record.HeartbeatAt != nil && !record.HeartbeatAt.After(now) &&
 				now.Sub(*record.HeartbeatAt) <= relayHeartbeatTimeout && now.Before(s.ExpiresAt) {
 				s.sshSeenAt = *record.HeartbeatAt
+			} else if keepLive && s.resumeToken != "" && now.Before(s.ExpiresAt) {
+				s.State = "reconnecting"
 			} else {
 				s.State = "ended"
 				s.clearSSH()
@@ -125,8 +129,8 @@ func (a *api) persistSessions(sessions map[string]session) error {
 	}
 	records := make(map[string]storedSession, len(sessions))
 	for id, s := range sessions {
-		record := storedSession{session: s}
-		if s.State == "ready" && !s.sshSeenAt.IsZero() {
+		record := storedSession{session: s, ResumeToken: s.resumeToken}
+		if liveRelay(s.State) && !s.sshSeenAt.IsZero() {
 			record.HeartbeatAt = &s.sshSeenAt
 		}
 		records[id] = record
@@ -154,6 +158,11 @@ func (a *api) expire() {
 		if active(s.State) && !now.Before(s.ExpiresAt) {
 			s.State = "expired"
 		} else if s.State == "ready" && now.Sub(s.sshSeenAt) > relayHeartbeatTimeout {
+			if s.resumeToken != "" {
+				s.State = "reconnecting"
+				a.sessions[id] = s
+				continue
+			}
 			s.State = "ended"
 		} else {
 			continue
@@ -167,6 +176,7 @@ func (s *session) clearSSH() {
 	s.SSH = nil
 	s.WebURL = ""
 	s.SSHKey = ""
+	s.resumeToken = ""
 }
 
 func (s *session) startAccess(now time.Time) {

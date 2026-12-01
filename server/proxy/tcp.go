@@ -20,8 +20,10 @@ import (
 	"reflect"
 	"regexp"
 	"strconv"
+	"sync"
 
 	v1 "github.com/fatedier/frp/pkg/config/v1"
+	"github.com/fatedier/frp/server/ports"
 )
 
 func init() {
@@ -33,6 +35,7 @@ type TCPProxy struct {
 	cfg *v1.TCPProxyConfig
 
 	realBindPort int
+	releasePort  sync.Once
 }
 
 func NewTCPProxy(baseProxy *BaseProxy) Proxy {
@@ -68,8 +71,16 @@ func (pxy *TCPProxy) Run() (remoteAddr string, err error) {
 		pxy.listeners = append(pxy.listeners, l)
 		xl.Infof("tcp proxy listen port [%d] in group [%s]", pxy.cfg.RemotePort, pxy.cfg.LoadBalancer.Group)
 	} else {
+		var authorizeSupport func() (bool, error)
 		if pxy.cfg.RemotePort == 0 && knockSSHProxy.MatchString(pxy.name) {
-			pxy.realBindPort, err = pxy.rc.TCPPortManager.AcquireInRange(pxy.name, 28000, 38000)
+			token := pxy.cfg.Metadatas[ports.SupportCredentialMetadata]
+			delete(pxy.cfg.Metadatas, ports.SupportCredentialMetadata)
+			pxy.realBindPort, err = pxy.rc.TCPPortManager.AcquireSupport(pxy.name, token, 28000, 38000)
+			if err == nil && token != "" {
+				authorizeSupport = func() (bool, error) {
+					return pxy.rc.TCPPortManager.SupportAuthorized(pxy.name, token)
+				}
+			}
 		} else {
 			pxy.realBindPort, err = pxy.rc.TCPPortManager.Acquire(pxy.name, pxy.cfg.RemotePort)
 		}
@@ -78,13 +89,16 @@ func (pxy *TCPProxy) Run() (remoteAddr string, err error) {
 		}
 		defer func() {
 			if err != nil {
-				pxy.rc.TCPPortManager.Release(pxy.realBindPort)
+				pxy.releaseTCPPort()
 			}
 		}()
 		listener, errRet := net.Listen("tcp", net.JoinHostPort(pxy.serverCfg.ProxyBindAddr, strconv.Itoa(pxy.realBindPort)))
 		if errRet != nil {
 			err = errRet
 			return
+		}
+		if authorizeSupport != nil {
+			listener = newSupportListener(listener, authorizeSupport, pxy.releaseTCPPort)
 		}
 		pxy.listeners = append(pxy.listeners, listener)
 		xl.Infof("tcp proxy listen port [%d]", pxy.cfg.RemotePort)
@@ -99,6 +113,10 @@ func (pxy *TCPProxy) Run() (remoteAddr string, err error) {
 func (pxy *TCPProxy) Close() {
 	pxy.BaseProxy.Close()
 	if pxy.cfg.LoadBalancer.Group == "" {
-		pxy.rc.TCPPortManager.Release(pxy.realBindPort)
+		pxy.releaseTCPPort()
 	}
+}
+
+func (pxy *TCPProxy) releaseTCPPort() {
+	pxy.releasePort.Do(func() { pxy.rc.TCPPortManager.Release(pxy.realBindPort) })
 }

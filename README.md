@@ -113,6 +113,12 @@ For a native installation, run the archive’s `./frps -c frps.toml`.
 
 ### Rolling upgrades with Docker
 
+With Knock 0.1.14 and V-Knock 0.0.13 or later, a managed session stays
+authorized through a device outage until the original deadline. The console
+shows **Waiting for the device to reconnect**. Reuse the original SSH
+command and VOS link after the device reconnects. See
+[resumable sessions](KNOCK.md#resumable-sessions) for deployment requirements.
+
 With the dual-relay layout in 0.1.12 and later, active SSH and VOS channels
 stay up during a relay upgrade. Use V-Knock 0.0.12 or later for managed
 relay selection. Devices with an explicit advanced override keep that relay

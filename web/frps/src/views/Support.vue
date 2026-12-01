@@ -69,11 +69,11 @@ const error = ref('')
 const loading = ref(false)
 const now = ref(Date.now())
 const path = '/api/v1/sessions'
-const active = computed(() => ['pending', 'requested', 'approved', 'ready'].includes(session.value?.state ?? ''))
+const active = computed(() => session.value ? belongsToActiveQueue(session.value) : false)
 const openSessions = computed(() => sessions.value.filter(item => belongsToActiveQueue(item) && item.state !== 'pending'))
 const history = computed(() => sessions.value.filter(item => !belongsToActiveQueue(item)))
 function belongsToActiveQueue(item: Session) {
-  return ['pending', 'requested', 'approved', 'ready'].includes(item.state)
+  return ['pending', 'requested', 'approved', 'ready', 'reconnecting'].includes(item.state)
 }
 const availableDevices = computed(() => devices.value)
 
@@ -95,6 +95,7 @@ const labels = computed<Record<string, string>>(() => ({
   requested: t('Waiting for customer approval', '等待客户批准'),
   approved: t('Preparing connection', '正在建立连接'),
   ready: t('Ready to connect', '可以连接'),
+  reconnecting: t('Waiting for the device to reconnect', '等待设备重连'),
   denied: t('Declined', '已拒绝'),
   ended: t('Ended', '已结束'),
   expired: t('Expired', '已超时'),

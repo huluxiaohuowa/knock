@@ -92,6 +92,30 @@ authorization. If control cannot reliably resume within that window,
 defer its replacement until sessions drain. Separately operated FRP
 services that also carry non-Knock traffic need their own maintenance plan.
 
+## Resumable sessions
+
+Use a standalone control service and managed relay selection. Set
+`KNOCK_RESUME_ENABLED=1` on control after updating both support relays.
+Set `KNOCK_RELAY_STATE_FILE` on each support relay to the same session
+snapshot that control writes. Mount the snapshot's **directory** read-only
+in the relay containers so atomic replacements are visible. Keep TLS keys
+and enrollment credentials outside this directory. The packaged rolling
+Compose sets these options and uses `/var/lib/knock/sessions.json`.
+V-Knock 0.0.13 and later opt in automatically on the managed relay.
+
+When switching an existing deployment, move its session file and adjacent
+history metadata to the shared state directory with the control writer
+stopped and all support sessions drained. Use `KNOCK_RESUME_ENABLED=0`
+while some support relays still use a version before 0.1.14. Leave ordinary
+FRP outside the support relay pool.
+
+An authorized session that has obtained a resume credential enters
+`reconnecting` after a heartbeat gap. Its original SSH and VOS relay
+ports remain reserved until the device ends the session or its
+`expires_at` deadline passes. No traffic reaches an offline device.
+The device reopens both channels on the original ports once it reconnects.
+Existing clients and advanced relay overrides keep their current behavior.
+
 ## Draining before an upgrade
 
 With an HTTPS ingress already in front of Knock, return HTTP 503 for the
@@ -138,6 +162,7 @@ are rejected.
 | POST | `/{id}/received` | Device | Empty body; 204, record the first time the device’s VOS view reads a developer offer while it is requested |
 | POST | `/{id}/key-installed` | Device | 200; starts the authorized work timer when the device writes the public key |
 | POST | `/{id}/ssh-ready` | Device | `port` 28000–38000, `user` non-root account, `web_port` distinct from SSH port in the same range, and optional `host`. 204 on first readiness and on identical heartbeat |
+| POST | `/{id}/resume` | Device owning the session | Empty body and no query. Returns 200 JSON `{"token":"<64 lowercase hexadecimal characters>"}`. The same authorization returns the same credential. Use it as `knock_resume_token` metadata on the two managed FRP proxies only. Missing or wrong-role bearer returns 401, another device or unknown session returns 404, and a disabled capability, missing assigned relay, or unsupported session state returns 409. A request body returns 400 and a state write failure returns 500. |
 | POST | `/{id}/deny` | Device | 200, requested → denied |
 | POST | `/{id}/decline-request` | Developer | Empty body; 200, unclaimed customer request pending → denied. The device sees the declined result and may start a new request |
 | POST | `/{id}/end` | Device | 200, active → ended |
@@ -186,10 +211,14 @@ contain relay credentials.
 
 For a developer offer, optional UTC RFC 3339 `received_at` records the first VOS receipt. The receipt alone leaves the session awaiting approval. An unavailable owned offer returns 404 `session_not_found`. A request of the wrong type or state returns 409 `invalid_state`. An empty repeat after the receipt returns 204.
 
-Active states are `pending`, `requested`, `approved` and `ready`.
-`denied`, `ended` and `expired` are terminal. The device heartbeats
-`ready` while the proxy is running. If no heartbeat is received for more
-than 10 seconds, the next status read ends the session. The endpoint and
+Active states are `pending`, `requested`, `approved`, `ready` and
+`reconnecting`. `denied`, `ended` and `expired` are terminal. The device
+heartbeats while the proxy is running. After a gap of more than 10 seconds,
+the next status read moves a resumed session to `reconnecting` or ends a
+legacy session. A matching heartbeat reopens a reconnecting session; a
+different endpoint returns 409 `invalid_state`. Eligible device-only reads
+include boolean `resume_supported: true`; omission means to use legacy behavior.
+The endpoint and
 raw public key disappear from terminal responses.
 
 After a relay disconnect, Knock holds each released SSH and VOS port for

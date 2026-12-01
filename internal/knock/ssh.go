@@ -126,8 +126,9 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.State == "ready" && s.SSH != nil && s.SSH.Host == endpoint.Host && s.SSH.Port == endpoint.Port &&
+	if liveRelay(s.State) && s.SSH != nil && s.SSH.Host == endpoint.Host && s.SSH.Port == endpoint.Port &&
 		s.SSH.User == endpoint.User && slices.Equal(s.SSH.Users, endpoint.Users) && s.WebURL == webURL {
+		s.State = "ready"
 		s.sshSeenAt = a.now()
 		if a.keepLiveSessions {
 			a.respond(w, http.StatusNoContent, s)
@@ -320,7 +321,7 @@ func (a *api) relayStatus(w http.ResponseWriter, r *http.Request) {
 	a.expire()
 	counts := make(map[int]int)
 	for _, s := range a.sessions {
-		if s.State == "approved" || s.State == "ready" {
+		if s.State == "approved" || liveRelay(s.State) {
 			counts[s.RelayPort]++
 		}
 	}

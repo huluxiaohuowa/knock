@@ -1,9 +1,11 @@
 package ports
 
 import (
+	"crypto/subtle"
 	"errors"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +28,7 @@ var (
 	ErrPortNotAllowed  = errors.New("port not allowed")
 	ErrPortUnAvailable = errors.New("port unavailable")
 	ErrNoAvailablePort = errors.New("no available port")
+	ErrSupportLease    = errors.New("support relay authorization unavailable")
 )
 
 type PortCtx struct {
@@ -41,6 +44,7 @@ type Manager struct {
 	usedPorts     map[int]*PortCtx
 	heldPorts     map[int]*PortCtx
 	freePorts     map[int]struct{}
+	supportLeases func(time.Time) (map[string]SupportLease, error)
 
 	bindAddr string
 	netType  string
@@ -85,15 +89,44 @@ func newManagerWithClock(netType string, bindAddr string, allowPorts []types.Por
 }
 
 func (pm *Manager) Acquire(name string, port int) (int, error) {
-	return pm.acquire(name, port, MinPort, MaxPort, 5, false)
+	return pm.acquire(name, "", port, MinPort, MaxPort, 5, false)
 }
 
 // AcquireInRange allocates a temporary proxy port and holds it across a brief disconnect.
 func (pm *Manager) AcquireInRange(name string, first, last int) (int, error) {
-	return pm.acquire(name, 0, first, last, last-first+1, true)
+	return pm.AcquireSupport(name, "", first, last)
 }
 
-func (pm *Manager) acquire(name string, port, first, last, maxAttempts int, holdOnRelease bool) (realPort int, err error) {
+func (pm *Manager) AcquireSupport(name, token string, first, last int) (int, error) {
+	return pm.acquire(name, token, 0, first, last, last-first+1, true)
+}
+
+// SetSupportLeases configures the source before the manager accepts requests.
+func (pm *Manager) SetSupportLeases(load func(time.Time) (map[string]SupportLease, error)) {
+	pm.supportLeases = load
+}
+
+func (pm *Manager) supportSnapshot() (map[string]SupportLease, error) {
+	if pm.supportLeases == nil {
+		return nil, nil
+	}
+	return pm.supportLeases(pm.clock.Now())
+}
+
+func (pm *Manager) SupportAuthorized(name, token string) (bool, error) {
+	leases, err := pm.supportSnapshot()
+	if err != nil {
+		return false, err
+	}
+	lease, ok := leases[supportName(name)]
+	return ok && token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(lease.Token)) == 1, nil
+}
+
+func supportName(name string) string {
+	return name[strings.LastIndexByte(name, '.')+1:]
+}
+
+func (pm *Manager) acquire(name, token string, port, first, last, maxAttempts int, holdOnRelease bool) (realPort int, err error) {
 	portCtx := &PortCtx{
 		ProxyName:     name,
 		Closed:        false,
@@ -112,15 +145,43 @@ func (pm *Manager) acquire(name string, port, first, last, maxAttempts int, hold
 	}()
 	pm.cleanHeldPortsLocked()
 
+	leases, err := pm.supportSnapshot()
+	if err != nil {
+		return 0, ErrSupportLease
+	}
+	pinned := make(map[int]struct{}, len(leases))
+	for _, lease := range leases {
+		if lease.Port != 0 {
+			pinned[lease.Port] = struct{}{}
+		}
+	}
+	if holdOnRelease {
+		lease, exists := leases[supportName(name)]
+		if exists != (token != "") || exists && subtle.ConstantTimeCompare([]byte(token), []byte(lease.Token)) != 1 {
+			return 0, ErrSupportLease
+		}
+		if lease.Port != 0 {
+			_, free := pm.freePorts[lease.Port]
+			held := pm.heldPorts[lease.Port]
+			if lease.Port < first || lease.Port > last || (!free && (held == nil || held.ProxyName != name)) || !pm.isPortAvailable(lease.Port) {
+				return 0, ErrPortUnAvailable
+			}
+			realPort = lease.Port
+			pm.markPortAcquiredLocked(name, realPort, portCtx)
+			return
+		}
+	}
+
 	// check reserved ports first
 	if port == 0 {
 		if ctx, ok := pm.reservedPorts[name]; ok {
+			_, blocked := pinned[ctx.Port]
 			heldByProxy := holdOnRelease && pm.heldPorts[ctx.Port] == ctx
 			if heldByProxy && (ctx.Port < first || ctx.Port > last || !pm.isPortAvailable(ctx.Port)) {
 				return 0, ErrPortUnAvailable
 			}
 			_, free := pm.freePorts[ctx.Port]
-			if heldByProxy || (free && ctx.Port >= first && ctx.Port <= last && pm.isPortAvailable(ctx.Port)) {
+			if !blocked && (heldByProxy || (free && ctx.Port >= first && ctx.Port <= last && pm.isPortAvailable(ctx.Port))) {
 				realPort = ctx.Port
 				pm.markPortAcquiredLocked(name, realPort, portCtx)
 				return
@@ -133,6 +194,9 @@ func (pm *Manager) acquire(name string, port, first, last, maxAttempts int, hold
 		count := 0
 		for k := range pm.freePorts {
 			if k < first || k > last {
+				continue
+			}
+			if _, blocked := pinned[k]; blocked {
 				continue
 			}
 			count++
@@ -150,6 +214,9 @@ func (pm *Manager) acquire(name string, port, first, last, maxAttempts int, hold
 		}
 	} else {
 		// specified port
+		if _, blocked := pinned[port]; blocked {
+			return 0, ErrPortAlreadyUsed
+		}
 		if _, ok = pm.freePorts[port]; ok {
 			if pm.isPortAvailable(port) {
 				realPort = port

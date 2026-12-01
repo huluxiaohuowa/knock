@@ -96,3 +96,47 @@ func TestRotateRelayWithActiveSupport(t *testing.T) {
 	require.NoError(json.Unmarshal(call("POST", "/"+offer.ID+"/approve-ssh", "device-token", "", 200), &offer))
 	require.Equal(31003, offer.RelayPort)
 }
+
+func TestResumableSessionKeepsPortsAndDeadline(t *testing.T) {
+	require := require.New(t)
+	now := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	deadline := now.Add(3 * time.Hour)
+	s := session{ID: "session", DeviceID: "first", DeveloperID: "dev", State: "ready",
+		RelayPort: 28000, ExpiresAt: deadline, SSHKey: "authorized key",
+		SSH:    &sshConnection{Host: "relay.example.test", Port: 28001, User: "vos_support"},
+		WebURL: "https://relay.example.test:28002", sshSeenAt: now, resumeToken: "fixture credential"}
+	a := &api{
+		resumeEnabled: true, keepLiveSessions: true, now: func() time.Time { return now },
+		sshHost: "relay.example.test", stateFile: filepath.Join(t.TempDir(), "state.json"),
+		sessions: map[string]session{s.ID: s}, devices: map[string]string{"first": "device-token", "other": "wrong-device"},
+		developers: map[string]string{"dev": "developer-token"},
+	}
+	require.NoError(a.saveSession(s))
+	call := func(method, path, bearer, body string, code int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, basePath+path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		a.routes().ServeHTTP(w, r)
+		require.Equal(code, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+
+	now = now.Add(30 * time.Minute)
+	reloaded, err := loadSessionsAt(a.stateFile, true, now)
+	require.NoError(err)
+	a.sessions = reloaded
+	require.Contains(call("GET", "", "device-token", "", 200), `"state":"reconnecting"`)
+	require.Contains(call("GET", "", "developer-token", "", 200), ":28002")
+	require.NotContains(call("GET", "", "developer-token", "", 200), s.resumeToken)
+	call("POST", "/session/resume", "wrong-device", "", 404)
+	require.Contains(call("POST", "/session/resume", "device-token", "", 200), s.resumeToken)
+	call("POST", "/session/ssh-ready", "device-token", `{"port":28122,"user":"vos_support","web_port":28002}`, 409)
+	call("POST", "/session/ssh-ready", "device-token", `{"port":28001,"user":"vos_support","web_port":28002}`, 204)
+	require.Equal("ready", a.sessions[s.ID].State)
+	require.Equal(deadline, a.sessions[s.ID].ExpiresAt)
+	now = deadline
+	result := call("GET", "", "device-token", "", 200)
+	require.Contains(result, `"state":"expired"`)
+	call("POST", "/session/resume", "device-token", "", 409)
+}
