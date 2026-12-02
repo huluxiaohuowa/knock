@@ -152,6 +152,8 @@ are rejected.
 | POST | `/logout` | Developer | Empty body; 204, revoke the current password login session |
 | GET | `/devices` | Developer | 200, array of previously supported device IDs, newest successful connection first |
 | GET | `/device-uuids` | Developer | 200, JSON object mapping visible enrollment IDs to device UUIDs, or `{}` |
+| POST | `/device-enrollment-grants` | Trusted enrollment issuer | Empty body. 201 with `grant` and `expires_at` |
+| PUT | `/device-enrollment` | Trusted issuer or one-device grant | JSON with `uuid` (canonical UUIDv4) and `device_token` (32 random bytes encoded as 64 lowercase hex digits). 204 on success or idempotent retry |
 | PUT | `/device-identity` | Device | JSON `{"uuid":"03dd382c-826d-4d14-9607-6a95d0b9e91b"}`; canonical version-4 UUID. 204 on success |
 | GET | `/device-aliases` | Developer | 200, JSON object mapping visible active or previously supported device IDs to this developer’s saved nicknames, or `{}` |
 | PUT | `/devices/{id}/alias` | Developer | JSON `{"alias":"Workshop"}`; up to 48 printable characters after trimming. Empty string removes the nickname. 204 on success |
@@ -202,6 +204,27 @@ by internal enrollment ID in `<KNOCK_STATE_FILE>.device-uuids.json`. 400
 UUID already bound to another device. The authenticated enrollment still
 owns historical sessions and nicknames when a missing UUID is generated.
 Developers can see UUIDs for sessions they can access.
+
+`PUT /device-enrollment` is available only when `KNOCK_ENROLLMENT_ISSUER_TOKEN`
+is configured. The bearer credential is a separate 32-byte random value
+encoded as 64 lowercase hex digits. Keep it in trusted provisioning
+infrastructure. Device and developer credentials cannot enroll machines.
+The provisioner must authenticate the device before submitting its UUID and
+the credential generated for that device. Never include the issuer credential
+in a public app package or share it across customer devices. A provisioner can
+mint a one-device grant and pass it to a single VOS host. It is valid for
+seven days and can only be retried for the same UUID and device credential
+after the first successful registration. A grant cannot mint further
+grants or access support sessions.
+
+An enrolled device uses its UUID as its device ID and its own credential for
+the normal device API. The server stores only the credential digest in
+`<KNOCK_STATE_FILE>.device-enrollment.json`. Back up that registry with the
+rest of the control state. Disabling the issuer leaves enrolled devices
+working. The endpoint returns 400 for invalid fields or request body, 401
+for missing or invalid issuer credentials, 409 if the UUID or credential
+would replace an existing identity, and 500 if the state could not be saved.
+
 
 A developer can offer support only after a previous session on that device
 reached ready and ended. Each developer has a separate session and key. A developer can decline an unclaimed customer request from the queue. A concurrent claim or expiry prevents that state change.

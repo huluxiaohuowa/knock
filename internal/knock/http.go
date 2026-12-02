@@ -67,6 +67,7 @@ type api struct {
 	locales          map[string]string
 	aliases          map[string]map[string]string
 	uuids            map[string]string
+	enrollment       *deviceEnrollment
 }
 
 func Listen() (net.Listener, *http.Server, error) {
@@ -85,9 +86,14 @@ func Listen() (net.Listener, *http.Server, error) {
 	if tlsConfig == nil && !endpoint.Addr().IsLoopback() {
 		return nil, nil, errors.New("Knock requires TLS for non-loopback listeners")
 	}
-	devices, err := loadIdentities(os.Getenv("KNOCK_DEVICES_FILE"), "device", os.Getenv("KNOCK_DEVICE_TOKEN"))
-	if err != nil {
-		return nil, nil, err
+	issuer := os.Getenv("KNOCK_ENROLLMENT_ISSUER_TOKEN")
+	deviceFile, deviceToken := os.Getenv("KNOCK_DEVICES_FILE"), os.Getenv("KNOCK_DEVICE_TOKEN")
+	var devices map[string]string
+	if deviceFile != "" || deviceToken != "" {
+		devices, err = loadIdentities(deviceFile, "device", deviceToken)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	login, err := loadDeveloperPasswords(os.Getenv("KNOCK_PASSWORDS_FILE"), os.Getenv("KNOCK_ADMIN_PASSWORD"))
 	if err != nil {
@@ -155,6 +161,13 @@ func Listen() (net.Listener, *http.Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	enrollment, err := loadDeviceEnrollment(stateFile, issuer, operatorToken, devices, developers, uuids)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(devices) == 0 && enrollment == nil {
+		return nil, nil, errors.New("Knock requires static devices or a device enrollment registry")
+	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, err
@@ -162,8 +175,8 @@ func Listen() (net.Listener, *http.Server, error) {
 	control := &api{
 		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales, aliases: aliases, uuids: uuids,
 		relayPortFile: relayPortFile, keepLiveSessions: keepLiveSessions, resumeEnabled: resumeEnabled,
-		operatorToken: operatorToken,
-		sshHost:       host, now: func() time.Time { return time.Now().UTC() },
+		operatorToken: operatorToken, enrollment: enrollment,
+		sshHost: host, now: func() time.Time { return time.Now().UTC() },
 	}
 	return listener, &http.Server{
 		TLSConfig: tlsConfig, Handler: control.routes(), ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second,
@@ -183,6 +196,10 @@ func (a *api) routes() http.Handler {
 	mux.HandleFunc("GET "+basePath+"/devices", a.previousDevices)
 	mux.HandleFunc("GET "+basePath+"/device-aliases", a.listDeviceAliases)
 	mux.HandleFunc("GET "+basePath+"/device-uuids", a.getDeviceUUIDs)
+	if a.enrollment != nil && a.enrollment.issuer != "" {
+		mux.HandleFunc("PUT "+basePath+"/device-enrollment", a.enrollDevice)
+		mux.HandleFunc("POST "+basePath+"/device-enrollment-grants", a.createEnrollmentGrant)
+	}
 	mux.HandleFunc("PUT "+basePath+"/device-identity", a.registerDeviceUUID)
 	mux.HandleFunc("PUT "+basePath+"/devices/{id}/alias", a.setDeviceAlias)
 	mux.HandleFunc("GET "+basePath+"/preferences", a.developerPreferences)
@@ -239,7 +256,7 @@ func emptyBody(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (a *api) list(w http.ResponseWriter, r *http.Request) {
-	device, developer := identity(r, a.devices), a.developer(r)
+	device, developer := a.deviceIdentity(r), a.developer(r)
 	if device == "" && developer == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -253,7 +270,7 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 			s.ResumeSupported = a.resumeEnabled && s.RelayPort != 0 &&
 				(s.State == "approved" || s.resumeToken != "" && liveRelay(s.State))
 		} else if developer == "" || (s.DeveloperID != developer &&
-			!(s.State == "pending" && s.DeveloperID == "" && a.devices[s.DeviceID] != "")) {
+			!(s.State == "pending" && s.DeveloperID == "" && a.hasDevice(s.DeviceID))) {
 			continue
 		}
 		s.ForgottenDevice = false
@@ -270,7 +287,7 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) create(w http.ResponseWriter, r *http.Request) {
-	device := identity(r, a.devices)
+	device := a.deviceIdentity(r)
 	if device == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -282,7 +299,7 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		device, developer := identity(r, a.devices), a.developer(r)
+		device, developer := a.deviceIdentity(r), a.developer(r)
 		developerEnding := to == "ended" && device == "" && developer != ""
 		if (developerRole && developer == "") || (!developerRole && device == "" && !developerEnding) {
 			failure(w, http.StatusUnauthorized, "unauthorized")
@@ -327,7 +344,7 @@ func (a *api) sessionFor(w http.ResponseWriter, r *http.Request, device, develop
 	a.expire()
 	s, ok := a.sessions[r.PathValue("id")]
 	if !ok || (device != "" && s.DeviceID != device) ||
-		(developer != "" && s.DeveloperID != developer && !(s.State == "pending" && s.DeveloperID == "" && a.devices[s.DeviceID] != "")) {
+		(developer != "" && s.DeveloperID != developer && !(s.State == "pending" && s.DeveloperID == "" && a.hasDevice(s.DeviceID))) {
 		failure(w, http.StatusNotFound, "session_not_found")
 		return session{}, false
 	}
@@ -366,7 +383,7 @@ func (a *api) previousDevices(w http.ResponseWriter, r *http.Request) {
 	latest := make(map[string]time.Time)
 	previous := make(map[string]bool)
 	for _, s := range a.sessions {
-		if s.DeveloperID != developer || s.ReadyAt == nil || s.ForgottenDevice || a.devices[s.DeviceID] == "" {
+		if s.DeveloperID != developer || s.ReadyAt == nil || s.ForgottenDevice || !a.hasDevice(s.DeviceID) {
 			continue
 		}
 		if s.ReadyAt.After(latest[s.DeviceID]) {
@@ -400,7 +417,7 @@ func (a *api) forgetDevice(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.expire()
-	if a.devices[device] == "" || !a.hasPreviousDevice(developer, device) {
+	if !a.hasDevice(device) || !a.hasPreviousDevice(developer, device) {
 		failure(w, http.StatusNotFound, "not_found")
 		return
 	}

@@ -50,7 +50,7 @@ func loadDeviceAliases(stateFile string) (map[string]map[string]string, error) {
 // Alias eligibility includes live requests the developer can see. A nickname
 // does not make the device eligible for a developer-initiated offer.
 func (a *api) canEditDeviceAlias(developer, id string) bool {
-	if a.devices[id] == "" {
+	if !a.hasDevice(id) {
 		return false
 	}
 	if a.hasPreviousDevice(developer, id) {

@@ -37,7 +37,7 @@ func loadDeviceUUIDs(stateFile string) (map[string]string, error) {
 }
 
 func (a *api) registerDeviceUUID(w http.ResponseWriter, r *http.Request) {
-	id := identity(r, a.devices)
+	id := a.deviceIdentity(r)
 	if id == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -53,6 +53,18 @@ func (a *api) registerDeviceUUID(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.hasEnrolledDevice(id) {
+		if id != body.UUID {
+			failure(w, http.StatusConflict, "device_uuid_conflict")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if a.hasEnrolledDevice(body.UUID) {
+		failure(w, http.StatusConflict, "device_uuid_conflict")
+		return
+	}
 	if a.uuids[id] == body.UUID {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -87,7 +99,10 @@ func (a *api) getDeviceUUIDs(w http.ResponseWriter, r *http.Request) {
 	result := make(map[string]string)
 	for _, s := range a.sessions {
 		uuid := a.uuids[s.DeviceID]
-		if uuid != "" && a.devices[s.DeviceID] != "" &&
+		if a.hasEnrolledDevice(s.DeviceID) {
+			uuid = s.DeviceID
+		}
+		if uuid != "" && a.hasDevice(s.DeviceID) &&
 			(s.DeveloperID == developer || (s.State == "pending" && s.DeveloperID == "")) {
 			result[s.DeviceID] = uuid
 		}

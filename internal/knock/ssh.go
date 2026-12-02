@@ -93,7 +93,7 @@ func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
-	device := identity(r, a.devices)
+	device := a.deviceIdentity(r)
 	if device == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -189,7 +189,7 @@ func (a *api) offerSSH(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) initSSH(w http.ResponseWriter, r *http.Request, offer bool) {
-	device, developer := identity(r, a.devices), a.developer(r)
+	device, developer := a.deviceIdentity(r), a.developer(r)
 	if (!offer && device == "") || (offer && developer == "") {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -230,7 +230,7 @@ func (a *api) createSession(w http.ResponseWriter, device, developer, initiator 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.expire()
-	if developer != "" && (a.devices[device] == "" || !a.hasPreviousDevice(developer, device)) {
+	if developer != "" && (!a.hasDevice(device) || !a.hasPreviousDevice(developer, device)) {
 		failure(w, http.StatusForbidden, "previous_support_required")
 		return
 	}
@@ -254,7 +254,7 @@ func (a *api) createSession(w http.ResponseWriter, device, developer, initiator 
 }
 
 func (a *api) approveSSH(w http.ResponseWriter, r *http.Request) {
-	device := identity(r, a.devices)
+	device := a.deviceIdentity(r)
 	if device == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -332,7 +332,7 @@ func (a *api) relayStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) keyInstalled(w http.ResponseWriter, r *http.Request) {
-	device := identity(r, a.devices)
+	device := a.deviceIdentity(r)
 	if device == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return

@@ -3,7 +3,7 @@ package knock
 import "net/http"
 
 func (a *api) receiveOffer(w http.ResponseWriter, r *http.Request) {
-	device := identity(r, a.devices)
+	device := a.deviceIdentity(r)
 	if device == "" {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
