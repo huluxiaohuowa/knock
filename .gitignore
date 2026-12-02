@@ -35,3 +35,7 @@ node_modules/
 .claude/
 .sisyphus/
 .superpowers/
+
+# Private HTTPS deployment settings
+.https.env
+control-ca.pem

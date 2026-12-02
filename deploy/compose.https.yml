@@ -1,0 +1,18 @@
+services:
+  https:
+    image: caddy:2.11.9-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      KNOCK_PUBLIC_DOMAIN: ${KNOCK_PUBLIC_DOMAIN:?Set KNOCK_PUBLIC_DOMAIN to your public DNS hostname}
+      KNOCK_CONTROL_PORT: ${KNOCK_CONTROL_PORT:-28443}
+      KNOCK_UPSTREAM_TLS_NAME: ${KNOCK_UPSTREAM_TLS_NAME:-127.0.0.1}
+    volumes:
+      - ./config/https.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${KNOCK_UPSTREAM_CA_FILE:?Set KNOCK_UPSTREAM_CA_FILE to the Knock control CA certificate}:/etc/caddy/knock-ca.pem:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

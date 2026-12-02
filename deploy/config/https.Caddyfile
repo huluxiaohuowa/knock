@@ -1,0 +1,15 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$KNOCK_PUBLIC_DOMAIN} {
+	reverse_proxy https://127.0.0.1:{$KNOCK_CONTROL_PORT} {
+		transport http {
+			tls_server_name {$KNOCK_UPSTREAM_TLS_NAME}
+			tls_trust_pool file /etc/caddy/knock-ca.pem
+		}
+	}
+}

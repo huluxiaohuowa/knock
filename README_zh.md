@@ -96,6 +96,32 @@ docker compose logs knock
 
 也可以直接运行发布包里的 `./frps -c frps.toml`。
 
+### 使用自己的域名和自动 HTTPS
+
+安装包中的可选 Caddy Compose 服务适用于两种 Compose 布局和二进制部署。
+打开 `https://<你的域名>/` 即可进入 Knock 控制台，浏览器地址栏保留域名。
+Caddy 在同一台服务器上通过 `127.0.0.1` 和现有控制端口访问 Knock 的 HTTPS 监听。
+
+1. 将域名的 `A` 记录指向服务器。如果设置了 `AAAA` 记录，也要指向这台服务器可访问的 IPv6 地址。
+   在防火墙和云安全组放行入站 TCP 80 和 443，确保端口可供 Caddy 使用。
+   如果已有 Web 服务占用这两个端口，在现有 Web 服务中为这个域名配置 HTTPS 并反代到 Knock。
+2. 将 `.https.env.example` 复制为 `.https.env`。`KNOCK_PUBLIC_DOMAIN` 只填域名，
+   `KNOCK_CONTROL_PORT` 填 Knock 实际监听的控制端口。把签发 Knock 监听证书的 CA 证书放到
+   `config/control-ca.pem`，也可以用 `KNOCK_UPSTREAM_CA_FILE` 指定其路径。Knock 使用自签证书时，
+   使用该证书本身。如果 Knock 监听证书的 SAN 不包含 `127.0.0.1`，将 `KNOCK_UPSTREAM_TLS_NAME`
+   设为 SAN 中包含的 IP 或域名。
+3. 在解压目录启动独立的 HTTPS 项目。
+
+   ```bash
+   docker compose --env-file .https.env -f compose.https.yml -p knock-https up -d
+   docker compose --env-file .https.env -f compose.https.yml -p knock-https logs https
+   ```
+
+Caddy 为配置中的域名签发和续期公网证书，升级时保留 `caddy-data` 卷。
+未启用此服务时，Knock 继续使用原有 TLS 文件，不触发 ACME 签发。
+新增或更新这个独立项目时，现有 Knock 控制服务和中继继续运行，设备原有地址和协助端口仍可使用。
+实际部署的 `.https.env` 和私钥保存在部署机器上。
+
 ## 升级时保留现有协助
 
 ### 用 Docker Compose 滚动升级

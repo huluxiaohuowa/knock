@@ -109,6 +109,39 @@ docker compose logs knock
 
 For a native installation, run the archive’s `./frps -c frps.toml`.
 
+### Use your own domain with automatic HTTPS
+
+The release includes an optional Caddy Compose service for both layouts and
+native installs. Open `https://<your-domain>/` to reach the Knock console. The
+browser keeps the domain in its address bar. Knock's HTTPS listener must be
+reachable from the same host at `127.0.0.1` on its configured control port.
+
+1. Point your domain's `A` record at the server. If you publish an `AAAA`
+   record, point it at the same server's reachable IPv6 address. Allow inbound
+   TCP 80 and 443 in the firewall and cloud security group, and keep those
+   ports free for Caddy. If another web server already owns those ports, add
+   this host and an HTTPS proxy to Knock in that server instead.
+2. Copy `.https.env.example` to `.https.env`. Set `KNOCK_PUBLIC_DOMAIN` to the
+   hostname alone and `KNOCK_CONTROL_PORT` to the actual control port. Put
+   the CA certificate that signed Knock's listener certificate at
+   `config/control-ca.pem`, or set `KNOCK_UPSTREAM_CA_FILE` to its path. For a
+   self-signed listener, use its certificate. If the listener certificate
+   does not cover `127.0.0.1`, set `KNOCK_UPSTREAM_TLS_NAME` to an IP or DNS
+   name listed in the certificate's Subject Alternative Name.
+3. Start the separate HTTPS project from the extracted directory.
+
+   ```bash
+   docker compose --env-file .https.env -f compose.https.yml -p knock-https up -d
+   docker compose --env-file .https.env -f compose.https.yml -p knock-https logs https
+   ```
+
+Caddy issues and renews a public certificate for the configured hostname.
+Keep its `caddy-data` volume across upgrades. With the optional service
+omitted, Knock uses its existing TLS files and there is no ACME issuance.
+Starting or updating this separate project leaves the Knock control and
+relay containers running. Existing device URLs and support ports continue
+to work. Keep the production `.https.env` and TLS keys local to the deployment.
+
 ## Upgrade without interrupting support
 
 ### Rolling upgrades with Docker
