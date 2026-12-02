@@ -20,6 +20,7 @@
         </div>
 
         <div class="header-controls">
+          <el-button v-if="supportOnly" @click="openAbout">{{ supportText('About', '关于') }}</el-button>
           <a
             class="github-link"
             href="https://github.com/huluxiaohuowa/knock"
@@ -38,6 +39,15 @@
         </div>
       </div>
     </header>
+
+    <el-dialog v-model="aboutOpen" :title="supportText('About Knock', '关于 Knock')" width="min(90vw, 34rem)">
+      <dl v-if="buildInfo" style="overflow-wrap: anywhere">
+        <dt>{{ supportText('Version', '版本') }}</dt><dd>{{ buildInfo.version }}</dd>
+        <dt>{{ supportText('Control image', '控制服务镜像') }}</dt>
+        <dd><code>{{ buildInfo.image || supportText('Native executable', '原生二进制') }}</code></dd>
+      </dl>
+      <p v-else>{{ aboutError ? supportText('Build information is unavailable.', '无法读取构建信息。') : supportText('Loading…', '正在加载…') }}</p>
+    </el-dialog>
 
     <div class="layout">
       <!-- Mobile overlay -->
@@ -123,6 +133,20 @@ import { useResponsive } from './composables/useResponsive'
 import { supportText } from './composables/supportLocale'
 
 const supportOnly = window.location.pathname.startsWith('/support/')
+const aboutOpen = ref(false)
+const aboutError = ref(false)
+const buildInfo = ref<{version: string; image: string}>()
+async function openAbout() {
+  aboutOpen.value = true
+  aboutError.value = false
+  try {
+    const response = await fetch('/support/about.json', { cache: 'no-store' })
+    if (!response.ok) throw new Error('about')
+    buildInfo.value = await response.json()
+  } catch {
+    aboutError.value = true
+  }
+}
 const supportLabel = computed(() => supportText('Remote support', '远程协助'))
 const route = useRoute()
 const isDark = useDark()

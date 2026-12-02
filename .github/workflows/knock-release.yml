@@ -74,12 +74,13 @@ jobs:
           cp /etc/ssl/certs/ca-certificates.crt image/
           for arch in amd64 arm64; do
             binary="stage/frps-$arch"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags frps -ldflags '-s -w' -o "$binary" ./cmd/frps
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags frps \
+              -ldflags "-s -w -X github.com/fatedier/frp/internal/knock.BuildVersion=$VERSION" -o "$binary" ./cmd/frps
             if [[ "$PUBLISH" == true ]]; then
               image="$registry/huluxiaohuowa/knock:$VERSION-$arch"
               cp "$binary" image/frps
               docker buildx build --load --provenance=false --sbom=false --platform "linux/$arch" \
-                --file dockerfiles/Dockerfile-for-release --tag "$image" image/
+                --file dockerfiles/Dockerfile-for-release --build-arg "KNOCK_BUILD_IMAGE=$image" --tag "$image" image/
               timeout 180 docker push "$image"
               docker manifest inspect "$image" >/dev/null
             fi

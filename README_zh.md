@@ -36,6 +36,8 @@ Knock 是自托管的远程协助中继和开发者协助台。配合
 
 历史协助设备按最近成功连接时间倒序排列。侧栏右边缘可拖动调整宽度。在协助历史里点「向此设备发起」可直接向该会话对应设备发出邀请。协助台会显示 VOS 是否已读取邀请。
 
+同一浏览器用相同 HTTPS 地址打开新标签页时，可继续使用当前登录会话。点击页头「关于」可查看 Knock 版本和当前控制服务镜像。
+
 ## Docker Compose 部署
 
 从 [最新 Release](https://github.com/huluxiaohuowa/knock/releases/latest)
@@ -152,44 +154,23 @@ cp -n config/relay-b.toml.example config/relay-b.toml
 ./deploy.sh
 ```
 
-**更新现有部署。** 从新版部署包复制 `deploy.sh` 到原来的 Compose 目录。
-保留现有 Compose 和配置文件。脚本会拉取新版，并在目标启动成功后把镜像版本写入原有的 `.env`。
-
-以下假设当前选中 `relay-a`。把 `KNOCK_CONTROL_URL` 设成现有控制台的 HTTPS 地址，
-使用私有 CA 时还需设置 `KNOCK_CONTROL_CA`。脚本只更新 `relay-b`，如果该中继
-已被选中、仍有会话，或还有未分配中继的活跃会话，会拒绝替换。
-验证新版中继和转发端口可用后，再切换新批准的会话。
+**一键滚动升级现有双中继部署。** 将 `deploy.sh` 和 `upgrade-rolling.sh`
+复制到原 Compose 目录，保留现有 Compose 配置、项目名和共享的 `state/sessions.json`。
 
 ```bash
-export KNOCK_CONTROL_URL=https://knock.example.com:28443
-./deploy.sh upgrade relay-b
-# 验证 relay-b 后，将新批准的会话切过去。
-selector=$(mktemp state/.relay-port.XXXXXX)
-printf '%s\n' 7101 > "$selector"
-mv -f "$selector" state/relay-port
+COMPOSE_PROJECT_NAME=knock KNOCK_CONTROL_URL=https://knock.example.com:28443 ./deploy.sh upgrade
 ```
 
-用运维令牌读取协助控制的全局状态。确认 `selected_port` 为 7101，且
-新建测试会话的 SSH 和 VOS 都能连接。旧会话仍通过 `relay-a`，保持原来的端口。
+控制服务使用私有 CA 时，同时指定 `KNOCK_CONTROL_CA`。项目名按实际部署填写。
+脚本会锁定本次升级版本，先更新空闲中继并检查监听端口，再把新批准的会话切过去。
+已有 SSH 和 VOS 连接仍由旧中继承载，直到会话结束才替换该中继。
+控制服务会等全部会话结束后更新，并在重启期间暂缓新批准。
+普通 FRP 和公网 HTTPS 入口独立运行。
 
-```bash
-control_url=https://knock.example.com:28443
-operator_token=$(sed -n 's/^KNOCK_OPERATOR_TOKEN=//p' config/knock.env)
-printf 'header = "Authorization: Bearer %s"\n' "$operator_token" |
-  curl -fsS --config - "$control_url/api/v1/sessions/relay-status"
-unset operator_token
-```
-
-只有 `active_by_port` 中没有旧中继的 `"7100"` 时，才运行
-`docker compose -f compose.rolling.yml stop relay-a`。如果旧中继也曾承载未记录
-中继端口的会话，还要等 `"0"` 消失。下一次升级交换 A 和 B。要回滚新会话，
-把选择文件原子切回 7100，两边都保留到各自会话结束。调试期间可以查看目标
-容器的日志；有活跃会话时，避免执行不指定服务的 `up -d` 或 `down`。
-
-旧中继排空后可运行 `./deploy.sh upgrade relay-a`。若要更新控制服务，先暂停新会话
-接入并排空，再运行 `./deploy.sh upgrade control --maintenance`。单容器部署也要先
-暂停接入并排空，再运行 `./deploy.sh upgrade single --maintenance`。验证通过后恢复接入。详见
-[滚动升级与控制服务](KNOCK.md#rolling-relay-upgrades)。
+等待时间取决于协助的授权时长。可以让命令继续等待，也可以稍后重新执行。
+如果控制服务切换时命令被中断，下次执行会恢复切换。需要手动分步时仍可用
+`./deploy.sh upgrade relay-b` 单独更新空闲中继。单容器部署须先暂停接入并排空，再运行
+`./deploy.sh upgrade single --maintenance`。
 
 ### 从一体部署迁移
 

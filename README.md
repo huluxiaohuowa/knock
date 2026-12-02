@@ -39,7 +39,7 @@ The language button in the console header switches between English and Simplifie
 
 In a request’s details or **Supported devices**, choose **Rename** to assign a nickname of up to 48 characters. Leave it blank to show the device ID again. Nicknames are saved on the server for your developer account and follow the existing device enrollment. The console displays the device UUID and applies the nickname to later requests from that device.
 
-Password sign-in survives refreshing the current browser tab for the lifetime of the login session. Use **Sign out** to end it.
+Password sign-in is shared across tabs opened at the same HTTPS address until the session expires. **Sign out** revokes it. Open **About** in the header for the Knock release number and running control image.
 
 Supported devices are sorted by the most recent successful connection. Drag the sidebar’s right edge to resize it. In session history, choose **Offer support to this device** to target the same device. The console indicates when VOS has read an offer.
 
@@ -176,52 +176,28 @@ cp -n config/relay-b.toml.example config/relay-b.toml
 ./deploy.sh
 ```
 
-**Update an existing deployment.** Copy only `deploy.sh` from the latest
-bundle into its Compose directory. The script pulls the selected image and
-pins it in the existing `.env` after the target starts. Leave the custom
-Compose files and other settings in place.
-
-This example assumes `relay-a` is selected. Supply the existing HTTPS
-control URL. Set `KNOCK_CONTROL_CA` if it uses a private CA. The script
-updates just `relay-b` and refuses to replace it if it is selected, has
-live sessions, or there are active sessions without an assigned relay.
-Verify the relay and its port pool before switching new approvals.
+**Update an existing dual-relay deployment.** Copy `deploy.sh` and
+`upgrade-rolling.sh` into the existing Compose directory. Keep the current
+Compose files, project name, settings and shared `state/sessions.json`.
 
 ```bash
-export KNOCK_CONTROL_URL=https://knock.example.com:28443
-./deploy.sh upgrade relay-b
-# After validating relay-b, switch new approvals.
-selector=$(mktemp state/.relay-port.XXXXXX)
-printf '%s\n' 7101 > "$selector"
-mv -f "$selector" state/relay-port
+COMPOSE_PROJECT_NAME=knock KNOCK_CONTROL_URL=https://knock.example.com:28443 ./deploy.sh upgrade
 ```
 
-Query the control service with your operator token. Check that
-`selected_port` is 7101 and that a new test session can reach both SSH and
-VOS. Existing sessions continue on `relay-a` with their original ports.
+For a private control certificate, also specify `KNOCK_CONTROL_CA`. Replace
+`knock` with the actual Compose project name. The script downloads one target
+version, starts the idle relay and checks its listener, then routes new
+approvals to it. The original relay continues carrying its established SSH
+and VOS connections. Once its sessions have ended, the script replaces it.
+It waits for all remaining sessions before replacing control, and briefly
+blocks new approvals during that restart. Ordinary FRP and any public
+HTTPS proxy run separately and are outside this rotation.
 
-```bash
-control_url=https://knock.example.com:28443
-operator_token=$(sed -n 's/^KNOCK_OPERATOR_TOKEN=//p' config/knock.env)
-printf 'header = "Authorization: Bearer %s"\n' "$operator_token" |
-  curl -fsS --config - "$control_url/api/v1/sessions/relay-status"
-unset operator_token
-```
-
-Run `docker compose -f compose.rolling.yml stop relay-a` only after
-`active_by_port` omits the old port `"7100"`. If that relay also has
-sessions with no assigned listener port, wait for `"0"` to disappear.
-Switch the roles of A and B for the next upgrade. To revert new approvals,
-atomically select 7100 again and keep both relays running until each old
-session has finished. Avoid unqualified `up -d` or `down` with active sessions.
-
-After the old relay has drained, use `./deploy.sh upgrade relay-a` to
-bring it up to the same version. To replace the control container, pause
-new admissions and drain all sessions, then run
-`./deploy.sh upgrade control --maintenance`. A single-container deployment
-uses `./deploy.sh upgrade single --maintenance` after the same manual drain.
-Keep admissions paused until verification passes. See
-[control-service upgrades](KNOCK.md#rolling-relay-upgrades).
+The command can wait for the full authorized session duration. Leave it
+running or run it again later. An interrupted control cutover is recovered
+on the next invocation. For manual staging, `./deploy.sh upgrade relay-b`
+still updates only that idle relay. Single-container installations require
+manual admission pause and drain before `./deploy.sh upgrade single --maintenance`.
 
 ### Migrate an all-in-one installation
 

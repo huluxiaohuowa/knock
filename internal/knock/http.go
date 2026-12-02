@@ -178,6 +178,7 @@ func (a *api) routes() http.Handler {
 		mux.HandleFunc("GET "+basePath+"/relay-status", a.relayStatus)
 	}
 	mux.HandleFunc("POST "+basePath+"/login", a.loginDeveloper)
+	mux.HandleFunc("GET "+basePath+"/login", a.developerLoginStatus)
 	mux.HandleFunc("POST "+basePath+"/logout", a.logoutDeveloper)
 	mux.HandleFunc("GET "+basePath+"/devices", a.previousDevices)
 	mux.HandleFunc("GET "+basePath+"/device-aliases", a.listDeviceAliases)

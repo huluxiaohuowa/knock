@@ -44,6 +44,7 @@ const credential = ref('')
 const username = ref('admin')
 const password = ref('')
 const tokenMode = ref(false)
+const cookieLogin = Symbol('same-origin login')
 const loginStorageKey = 'knock.developer-session'
 function savedLogin() {
   try { return sessionStorage.getItem(loginStorageKey) || '' } catch { return '' }
@@ -56,7 +57,7 @@ function storeLogin(value: string) {
     // Sign-in still works when browser storage is disabled.
   }
 }
-const token = ref(savedLogin())
+const token = ref<string | typeof cookieLogin>(savedLogin())
 const publicKey = ref('')
 const duration = ref(30)
 const durationUnit = ref('min')
@@ -129,7 +130,7 @@ async function api<T>(suffix = '', data?: object, method = data ? 'POST' : 'GET'
   const requestToken = token.value
   const response = await fetch(path + suffix, {
     method,
-    headers: { Authorization: `Bearer ${requestToken}`, ...(data ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { ...(typeof requestToken === 'string' && requestToken ? { Authorization: `Bearer ${requestToken}` } : {}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
     body: data ? JSON.stringify(data) : undefined,
     cache: 'no-store',
     redirect: 'error',
@@ -228,8 +229,9 @@ async function connect() {
     const signedIn = await api<{access_token: string}>('/login', {
       username: username.value.trim(), password: password.value,
     })
-    token.value = signedIn.access_token
-    storeLogin(signedIn.access_token)
+    const shared = await api<void>('/login').then(() => true, () => false)
+    token.value = shared ? cookieLogin : signedIn.access_token
+    storeLogin(shared ? '' : signedIn.access_token)
     error.value = ''
   } catch (cause) {
     error.value = String(cause)
@@ -393,9 +395,13 @@ async function copySSH(command: string) {
 }
 let clock: ReturnType<typeof setInterval>
 onMounted(() => {
-  if (token.value) void refresh().then(() => {
-    if (token.value) return fetchLanguage()
-  })
+  void (async () => {
+    if (!token.value) {
+      try { await api<void>('/login'); token.value = cookieLogin } catch { return }
+    }
+    await refresh()
+    if (token.value) await fetchLanguage()
+  })()
   clock = setInterval(() => {
     now.value = Date.now()
     void refresh()

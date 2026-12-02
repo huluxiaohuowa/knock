@@ -1,4 +1,6 @@
 FROM scratch
+ARG KNOCK_BUILD_IMAGE
+ENV KNOCK_BUILD_IMAGE=$KNOCK_BUILD_IMAGE
 COPY frps /usr/bin/frps
 COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ENTRYPOINT ["/usr/bin/frps"]

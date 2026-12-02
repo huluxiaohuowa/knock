@@ -25,6 +25,30 @@ type developerLogin struct {
 	sessions  map[string]loginSession
 }
 
+const developerCookie = "__Secure-knock_session"
+
+func developerSessionToken(r *http.Request) string {
+	if authorization := r.Header.Get("Authorization"); authorization != "" {
+		token, ok := strings.CutPrefix(authorization, "Bearer ")
+		if ok {
+			return token
+		}
+		return ""
+	}
+	if r.Method != http.MethodGet && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		return ""
+	}
+	if cookie, err := r.Cookie(developerCookie); err == nil {
+		return cookie.Value
+	}
+	return ""
+}
+
+func setDeveloperCookie(w http.ResponseWriter, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: developerCookie, Value: value, Path: basePath,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
+}
+
 func loadDeveloperPasswords(path, adminPassword string) (*developerLogin, error) {
 	if path == "" && adminPassword == "" {
 		return nil, nil
@@ -62,8 +86,8 @@ func (a *api) developer(r *http.Request) string {
 	if a.login == nil {
 		return ""
 	}
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || len(token) != 64 {
+	token := developerSessionToken(r)
+	if len(token) != 64 {
 		return ""
 	}
 	a.login.mu.Lock()
@@ -109,7 +133,18 @@ func (a *api) loginDeveloper(w http.ResponseWriter, r *http.Request) {
 	rand.Read(secret[:])
 	token := hex.EncodeToString(secret[:])
 	a.login.sessions[token] = loginSession{id: input.Username, expires: now.Add(8 * time.Hour)}
+	if r.TLS != nil && r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		setDeveloperCookie(w, token, 8*60*60)
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"access_token": token, "developer_id": input.Username})
+}
+
+func (a *api) developerLoginStatus(w http.ResponseWriter, r *http.Request) {
+	if a.developer(r) == "" {
+		failure(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *api) logoutDeveloper(w http.ResponseWriter, r *http.Request) {
@@ -121,10 +156,13 @@ func (a *api) logoutDeveloper(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.login != nil {
-		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		token := developerSessionToken(r)
 		a.login.mu.Lock()
 		delete(a.login.sessions, token)
 		a.login.mu.Unlock()
+	}
+	if r.TLS != nil && r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		setDeveloperCookie(w, "", -1)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

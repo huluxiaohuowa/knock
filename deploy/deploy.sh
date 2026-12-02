@@ -66,7 +66,7 @@ relay_status() {
         tls=(--cacert "$KNOCK_CONTROL_CA")
     fi
     printf 'header = "Authorization: Bearer %s"\n' "$token" |
-        curl -fsS --connect-timeout 5 --max-time 10 "${tls[@]}" --config - \
+        curl -sS --connect-timeout 5 --max-time 10 "${tls[@]}" --config - \
             "${KNOCK_CONTROL_URL%/}/api/v1/sessions/relay-status"
 }
 
@@ -100,7 +100,7 @@ mode=${1:-rolling}
 case "$mode" in
     image) [[ $# == 1 ]] || die 'Usage: deploy.sh image'; latest_image; exit ;;
     single|rolling) [[ $# -le 1 ]] || die 'Usage: deploy.sh [single|rolling]' ;;
-    upgrade) [[ $# -ge 2 && $# -le 3 ]] || die 'Usage: deploy.sh upgrade relay-a|relay-b|control|single [--maintenance]' ;;
+    upgrade) [[ $# -le 3 ]] || die 'Usage: deploy.sh upgrade [relay-a|relay-b|control|single [--maintenance]]' ;;
     *) die 'Usage: deploy.sh [rolling|single|image|upgrade SERVICE]' ;;
 esac
 
@@ -111,6 +111,12 @@ flock -n 9 || die 'Another Knock deployment is running in this directory.'
 image=$(latest_image)
 single=(docker compose -f compose.yml)
 rolling=(docker compose -f compose.rolling.yml)
+
+if [[ $mode == upgrade && $# == 1 ]]; then
+    source ./upgrade-rolling.sh
+    rolling_upgrade
+    exit
+fi
 
 if [[ $mode != upgrade ]]; then
     export KNOCK_IMAGE=$image

@@ -9,6 +9,9 @@ import (
 	"os"
 )
 
+// BuildVersion is set by the Knock release build, independently of FRP.
+var BuildVersion = "development"
+
 func controlTLS() (*tls.Config, error) {
 	cert, key := os.Getenv("KNOCK_TLS_CERT_FILE"), os.Getenv("KNOCK_TLS_KEY_FILE")
 	if cert == "" && key == "" {
@@ -33,6 +36,9 @@ func Serve(listener net.Listener, control *http.Server, frontend fs.FS) error {
 	mux := http.NewServeMux()
 	mux.Handle(basePath, control.Handler)
 	mux.Handle(basePath+"/", control.Handler)
+	mux.HandleFunc("GET /support/about.json", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"version": BuildVersion, "image": os.Getenv("KNOCK_BUILD_IMAGE")})
+	})
 	mux.Handle("GET /support/", http.StripPrefix("/support/", http.FileServerFS(frontend)))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/support/#/support", http.StatusFound)
