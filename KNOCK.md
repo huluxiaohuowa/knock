@@ -9,7 +9,7 @@ hostname or IP that developers use to reach the relay. The original FRP
 dashboard uses its own `webServer` settings in the FRP TOML.
 
 Developers authenticate to the Knock console to see pending requests. They can
-claim a customer request with an Ed25519 public key or request support access
+claim a customer request with its pairing code and an Ed25519 public key or request support access
 with a proposed duration. Paste the public key or choose its `.pub` file.
 The ready session shows the relay hostname, SSH port, username, copyable SSH
 command, and the VOS Web link. The developer keeps the corresponding
@@ -158,7 +158,7 @@ are rejected.
 | GET | `/device-aliases` | Developer | 200, JSON object mapping visible active or previously supported device IDs to this developer’s saved nicknames, or `{}` |
 | PUT | `/devices/{id}/alias` | Developer | JSON `{"alias":"Workshop"}`; up to 48 printable characters after trimming. Empty string removes the nickname. 204 on success |
 | POST | `/start-ssh` | Device | `duration_minutes` positive integer, 201 `pending`; the request is claimable for 30 minutes |
-| POST | `/{id}/request-ssh` | Developer | `public_key` single plain OpenSSH Ed25519 key line, 200 `approved` for a customer request and starts its work duration |
+| POST | `/{id}/request-ssh` | Developer | `public_key` single plain OpenSSH Ed25519 key line and `pairing_code` six-digit string supplied by the customer. 200 `approved` for a customer request, starting its work duration |
 | POST | `/offer-ssh` | Developer | `device_id` of a previously supported device, `public_key`, positive integer `duration_minutes`; 201 `requested`; 30 minutes to respond |
 | POST | `/{id}/approve-ssh` | Device | 200 `approved`; preserves the developer's chosen duration |
 | POST | `/{id}/received` | Device | Empty body; 204, record the first time the device’s VOS view reads a developer offer while it is requested |
@@ -178,13 +178,21 @@ the SSH and VOS access ports. It remains assigned for the lifetime of that
 session. When omitted, the device uses its configured relay port. Approval
 returns 503 `relay_selection_unavailable` if the selector is unreadable.
 
-A session has a lowercase 32-character hex `id`, six-digit string
-`pairing_code` (leading zeroes preserved), `state` and UTC RFC 3339
+A session has a lowercase 32-character hex `id`, `state` and UTC RFC 3339
 `created_at`, `respond_by` (30-minute response deadline), and `expires_at`
 (deadline for the current phase). `access_started_at` is present only after
 the work timer starts, and `ready_at` appears once both tunnels are ready.
 `device_id` identifies the device and `developer_id` identifies the engineer
-who claimed or offered the session when assigned. The pairing code is for visual identity confirmation only.
+who claimed or offered the session when assigned. The six-digit string
+`pairing_code` preserves leading zeroes. Device responses include it;
+developer responses include it only for developer-initiated offers.
+Customer claims return 400 `invalid_pairing_code` for a missing or malformed
+code and 403 `pairing_code_mismatch` for a wrong code. Five mismatches on
+the same request trigger a one-minute cooldown across developer accounts;
+further attempts during the cooldown return 429 `pairing_rate_limited` with
+`Retry-After` in seconds. Failed verification leaves the request pending.
+Developer offers and customer approval use their existing fields and do not
+require a code.
 New SSH sessions include `initiator` (`customer` or `developer`) and integer
 `duration_minutes`. With a claimed key, responses include the canonical
 `ssh_public_key` and `ssh_key_fingerprint`. Only the developer sees the
@@ -266,10 +274,10 @@ Knock 基于 FRP v0.72.0。原有 `frps.toml` 和启动命令可沿用。协助 
 开发者进入「远程协助」菜单，页面自动刷新，凭开发者令牌查看当前会话。
 设备和开发者用不同令牌。设备和开发者分别登记独立身份。启用会话存储后，协助历史可跨服务重启保留。
 
-客户主动发起时选择工作时长（分钟或小时），开发者在 30 分钟内提交公钥接单后开始计时。
+客户主动发起时选择工作时长（分钟或小时），把 V-Knock 上的六位配对码告知开发者。开发者按设备 UUID 或昵称找到请求，在 30 分钟内填入配对码并提交公钥，验证通过并接单后开始计时。
 开发者可对自己协助过的设备提交公钥和时长。客户有 30 分钟批准或拒绝，
 批准后按设备写入公钥的时间开始计时。不同开发者可同时协助同一台设备。
-两种方式都有会话 ID 和六位配对码，配对码仅供双方核对。开发者在连接就绪后
+开发者主动发起时，客户在 V-Knock 直接批准或拒绝。开发者在连接就绪后
 可复制 SSH 命令，并在启用 Web 映射时打开 VOS 页面。SSH 私钥留在开发者电脑。
 中继端口在 `28000–38000/TCP` 中为本次会话分配，结束后释放。
 接口方法、字段、权限、状态和错误码见上表。

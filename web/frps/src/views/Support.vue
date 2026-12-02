@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import DeviceAliasEditor from '../components/DeviceAliasEditor.vue'
 import { controlBuild, upgradeMessage, upgradeStatus } from '../composables/knockBuildInfo'
 import { supportLocale, supportText as t, type SupportLocale } from '../composables/supportLocale'
 
 interface Session {
   id: string
-  pairing_code: string
+  pairing_code?: string
   device_id: string
   developer_id?: string
   access_started_at?: string
@@ -60,6 +60,32 @@ function storeLogin(value: string) {
 }
 const token = ref<string | typeof cookieLogin>(savedLogin())
 const publicKey = ref('')
+const pairingCode = ref('')
+const pairingError = ref('')
+const pairingInput = ref<HTMLInputElement>()
+const completePairingCode = computed(() => /^[0-9]{6}$/.test(pairingCode.value))
+watch(selected, () => {
+  pairingCode.value = ''
+  pairingError.value = ''
+}, { flush: 'sync' })
+
+function updatePairingCode(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const digits = input.value.replace(/[^0-9]/g, '').slice(0, 6)
+  if (input.value !== digits) input.value = digits
+  pairingCode.value = digits
+  pairingError.value = ''
+}
+
+function pastePairingCode(event: ClipboardEvent) {
+  const digits = (event.clipboardData?.getData('text/plain') ?? '').replace(/\s/g, '')
+  if (!/^[0-9]{6}$/.test(digits)) {
+    pairingError.value = t('Paste exactly six digits.', '请粘贴六位数字。')
+    return
+  }
+  pairingCode.value = digits
+  pairingError.value = ''
+}
 const duration = ref(30)
 const durationUnit = ref('min')
 const requestedMinutes = computed(() => Number(duration.value) * (durationUnit.value === 'hour' ? 60 : 1))
@@ -338,9 +364,10 @@ async function importPublicKey(event: Event) {
 
 async function endSupport() {
   const current = session.value
-  if (!current?.developer_id || loading.value ||
-    !window.confirm(t(`End support ${current.pairing_code} and close both access ports?`,
-      `结束协助 ${current.pairing_code} 并关闭两个访问端口？`))) return
+  if (!current?.developer_id || loading.value) return
+  const label = deviceLabel(current.device_id)
+  if (!window.confirm(t(`End support for ${label} and close both access ports?`,
+    `结束 ${label} 的本次协助并关闭两个访问端口？`))) return
   loading.value = true
   try {
     const ended = await api<Session>(`/${current.id}/end`, undefined, 'POST')
@@ -375,6 +402,8 @@ async function declineRequest() {
 }
 
 async function requestSupport() {
+  if (loading.value || (canClaim.value && !completePairingCode.value)) return
+  pairingError.value = ''
   if (!isPublicKey(publicKey.value)) {
     error.value = t('Paste a public Ed25519 key.', '请粘贴 Ed25519 公钥。')
     return
@@ -387,7 +416,7 @@ async function requestSupport() {
   try {
     const suffix = canClaim.value ? `/${session.value?.id}/request-ssh` : '/offer-ssh'
     const data = canClaim.value
-      ? { public_key: publicKey.value }
+      ? { public_key: publicKey.value, pairing_code: pairingCode.value }
       : { device_id: device.value, public_key: publicKey.value, duration_minutes: requestedMinutes.value }
     const result = await api<Session>(suffix, data)
     sessions.value = [result, ...sessions.value.filter(item => item.id !== result.id)]
@@ -395,9 +424,20 @@ async function requestSupport() {
     device.value = ''
     now.value = Date.now()
     publicKey.value = ''
+    pairingCode.value = ''
     error.value = ''
   } catch (cause) {
-    error.value = String(cause)
+    const code = cause instanceof Error ? cause.message : ''
+    if (code === 'invalid_pairing_code' || code === 'pairing_code_mismatch') {
+      pairingError.value = code === 'pairing_code_mismatch'
+        ? t('The code does not match this request. Check it with the customer.', '配对码与这条请求不匹配，请与客户核对。')
+        : t('Enter the six-digit code shown in V-Knock.', '请输入 V-Knock 上显示的六位配对码。')
+      pairingInput.value?.select()
+    } else if (code === 'pairing_rate_limited') {
+      pairingError.value = t('Too many incorrect attempts. Try again in a minute.', '输入错误次数过多，请一分钟后重试。')
+    } else {
+      error.value = String(cause)
+    }
   } finally {
     loading.value = false
   }
@@ -475,10 +515,10 @@ onUnmounted(() => clearInterval(clock))
         <p v-if="!history.length">{{ t('No closed sessions.', '暂无已关闭的会话。') }}</p>
         <details v-for="item in history" :key="item.id" class="history-row">
           <summary>
-            <strong>{{ item.pairing_code }}</strong>
+            <strong>{{ item.pairing_code || deviceLabel(item.device_id) }}</strong>
             <span>{{ sessionStatus(item) }}</span>
           </summary>
-          <p>{{ deviceLabel(item.device_id) }}</p>
+          <p v-if="item.pairing_code">{{ deviceLabel(item.device_id) }}</p>
           <p v-if="deviceAlias(item.device_id)">{{ deviceId(item.device_id) }}</p>
           <button v-if="availableDevices.includes(item.device_id)" type="button" class="device-rename"
             @click="selectDevice(item.device_id)">{{ t('Offer support to this device', '向此设备发起') }}</button>
@@ -517,8 +557,10 @@ onUnmounted(() => clearInterval(clock))
         <div v-else class="queue-list">
           <button v-for="item in pending" :key="item.id" type="button" class="queue-item request-item"
             :aria-pressed="selected === item.id" @click="selected = item.id">
-            <strong :title="deviceId(item.device_id)">{{ deviceLabel(item.device_id) }}</strong>
-            <span class="item-code">{{ item.pairing_code }}</span>
+            <span class="request-device">
+              <strong>{{ deviceLabel(item.device_id) }}</strong>
+              <code v-if="deviceAlias(item.device_id)">{{ deviceId(item.device_id) }}</code>
+            </span>
             <span>{{ formatDuration(item.duration_minutes || 30) }}</span>
             <span>{{ t('Claim by', '接单截止') }} {{ new Date(item.expires_at).toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'}) }}</span>
           </button>
@@ -534,7 +576,7 @@ onUnmounted(() => clearInterval(clock))
           <button v-for="item in openSessions" :key="item.id" type="button" class="queue-item request-item"
             :aria-pressed="selected === item.id" @click="selected = item.id">
             <strong :title="deviceId(item.device_id)">{{ deviceLabel(item.device_id) }}</strong>
-            <span class="item-code">{{ item.pairing_code }}</span>
+            <span v-if="item.pairing_code" class="item-code">{{ item.pairing_code }}</span>
             <span>{{ sessionStatus(item) }}</span>
           </button>
         </div>
@@ -542,10 +584,11 @@ onUnmounted(() => clearInterval(clock))
     </div>
     <article v-if="session" class="panel session-panel" aria-live="polite">
       <div class="session">
-        <div>
+        <div v-if="session.pairing_code">
           <p class="caption">{{ t('Pairing code', '配对码') }}</p>
           <strong class="code">{{ session.pairing_code }}</strong>
         </div>
+        <h2 v-else>{{ t('Customer support request', '客户协助请求') }}</h2>
         <div class="status">
           <strong>{{ sessionStatus(session) }}</strong>
           <span v-if="remaining">{{ remaining }}</span>
@@ -557,14 +600,14 @@ onUnmounted(() => clearInterval(clock))
         </div>
         <div>
           <dt>{{ deviceAlias(session.device_id) ? t('Device nickname', '设备昵称') :
-            deviceId(session.device_id) === session.device_id ? t('Device ID', '设备 ID') : t('Device UUID', '设备 UUID') }}</dt>
+            deviceUUIDs[session.device_id] ? t('Device UUID', '设备 UUID') : t('Device ID', '设备 ID') }}</dt>
           <dd class="session-device">
             <span>{{ deviceLabel(session.device_id) }}</span>
             <button type="button" class="device-rename session-rename" :disabled="loading"
               @click="editDeviceAlias(session.device_id, 'details')">{{ t('Rename', '改名') }}</button>
           </dd>
           <template v-if="deviceAlias(session.device_id)">
-            <dt>{{ deviceId(session.device_id) === session.device_id ? t('Device ID', '设备 ID') : t('Device UUID', '设备 UUID') }}</dt>
+            <dt>{{ deviceUUIDs[session.device_id] ? t('Device UUID', '设备 UUID') : t('Device ID', '设备 ID') }}</dt>
             <dd>{{ deviceId(session.device_id) }}</dd>
           </template>
           <DeviceAliasEditor v-if="aliasLocation === 'details' && editingDevice === session.device_id" v-model="aliasDraft"
@@ -609,8 +652,24 @@ onUnmounted(() => clearInterval(clock))
         <button v-if="!canClaim" type="button" class="language-button" @click="device = ''">{{ t('Close', '关闭') }}</button>
       </div>
 
-      <p v-if="!canClaim && device">{{ t('Device', '设备') }} · <strong :title="deviceId(device)">{{ deviceLabel(device) }}</strong></p>
-      <p v-if="!canClaim && device && deviceAlias(device)">{{ t('Device ID', '设备 ID') }} · <code>{{ deviceId(device) }}</code></p>
+      <div v-if="!canClaim && device" class="offer-device">
+        <strong v-if="deviceAlias(device)">{{ deviceAlias(device) }}</strong>
+        <span>{{ deviceUUIDs[device] ? t('Device UUID', '设备 UUID') : t('Device ID', '设备 ID') }}</span>
+        <code>{{ deviceId(device) }}</code>
+      </div>
+      <div v-if="canClaim" class="pairing-field">
+        <label for="knock-pairing-code">{{ t('Customer pairing code', '客户配对码') }}</label>
+        <p id="knock-pairing-help">{{ t('Ask the customer for the six digits shown in V-Knock.', '请客户告知 V-Knock 上显示的六位数字。') }}</p>
+        <div class="pairing-input">
+          <span v-for="number in 6" :key="number" aria-hidden="true"
+            :class="{ filled: pairingCode.length >= number }">{{ pairingCode[number - 1] }}</span>
+          <input id="knock-pairing-code" ref="pairingInput" :value="pairingCode"
+            type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required
+            :aria-invalid="!!pairingError" :aria-describedby="pairingError ? 'knock-pairing-help knock-pairing-error' : 'knock-pairing-help'"
+            @input="updatePairingCode" @paste.prevent="pastePairingCode">
+        </div>
+        <p v-if="pairingError" id="knock-pairing-error" class="error" role="alert">{{ pairingError }}</p>
+      </div>
       <label for="knock-key">{{ t('SSH Ed25519 public key', 'SSH Ed25519 公钥') }}</label>
       <textarea id="knock-key" v-model.trim="publicKey" required rows="3" placeholder="ssh-ed25519 …"></textarea>
       <div class="public-file">
@@ -629,7 +688,7 @@ onUnmounted(() => clearInterval(clock))
         <button v-if="canClaim" type="button" class="decline-request" :disabled="loading" @click="declineRequest">
           {{ t('Decline request', '拒绝请求') }}
         </button>
-        <button :disabled="loading">{{ canClaim ? t('Claim request', '接单') : t('Send offer', '发出协助请求') }}</button>
+        <button :disabled="loading || (canClaim && !completePairingCode)">{{ canClaim ? t('Verify and claim', '验证并接单') : t('Send offer', '发出协助请求') }}</button>
       </div>
       </form>
       </div>
@@ -688,6 +747,9 @@ button:disabled { opacity: .52; cursor: wait; }
 .queue-empty { padding: 12px; border-radius: 8px; background: var(--content-bg); font-size: .9rem; }
 .request-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; min-height: 54px; }
 .request-item strong { overflow-wrap: anywhere; }
+.request-item .request-device { grid-column: 1 / -1; display: grid; gap: 3px; min-width: 0; }
+.request-device strong { font-size: 14px; }
+.request-device code, .offer-device code { overflow-wrap: anywhere; font-size: 12px; }
 .request-item span:not(.item-code) { font-size: 12px; color: var(--text-secondary); }
 .request-item .item-code { font: 650 13px ui-monospace, monospace; letter-spacing: .04em; }
 
@@ -734,6 +796,16 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--el-color-
 .history-row summary { cursor: pointer; }
 .history-row summary span { float: right; color: var(--text-secondary); }
 .history-row strong { font-variant-numeric: tabular-nums; }
+.pairing-field { display: grid; gap: 8px; }
+.pairing-field label { font-weight: 650; }
+.pairing-field p { font-size: 13px; }
+.pairing-input { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; width: min(100%, 282px); }
+.pairing-input span { display: grid; place-items: center; min-height: 44px; border: 1px solid var(--quiet-border); border-radius: 8px; background: var(--surface-subtle); font: 650 20px ui-monospace, monospace; }
+.pairing-input span.filled { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.pairing-input:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
+.pairing-input input { position: absolute; inset: 0; width: 100%; box-sizing: border-box; opacity: 0; font-size: 16px; }
+.offer-device { display: grid; gap: 4px; border-inline-start: 3px solid var(--el-color-primary); padding-inline-start: 10px; overflow-wrap: anywhere; }
+.offer-device span { color: var(--el-text-color-secondary); font-size: 12px; }
 .offer-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .offer-overlay { position: fixed; inset: 0; z-index: 100; display: grid; align-items: center; justify-items: center; padding: 18px; background: #15162a80; }
 .offer-overlay .offer-panel { width: min(100%, 620px); max-height: 90dvh; overflow: auto; border-color: var(--header-border); }

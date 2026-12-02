@@ -28,7 +28,7 @@ const (
 
 type session struct {
 	ID                string         `json:"id"`
-	PairingCode       string         `json:"pairing_code"`
+	PairingCode       string         `json:"pairing_code,omitempty"`
 	DeviceID          string         `json:"device_id"`
 	DeveloperID       string         `json:"developer_id,omitempty"`
 	State             string         `json:"state"`
@@ -49,6 +49,15 @@ type session struct {
 	ForgottenDevice   bool           `json:"forgotten_device,omitempty"`
 	sshSeenAt         time.Time
 	resumeToken       string
+	pairingFailures   int
+	pairingRetryAt    time.Time
+}
+
+func (s session) forDeveloper() session {
+	if s.Initiator != "developer" {
+		s.PairingCode = ""
+	}
+	return s
 }
 
 type api struct {
@@ -272,6 +281,8 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 		} else if developer == "" || (s.DeveloperID != developer &&
 			!(s.State == "pending" && s.DeveloperID == "" && a.hasDevice(s.DeviceID))) {
 			continue
+		} else {
+			s = s.forDeveloper()
 		}
 		s.ForgottenDevice = false
 		result = append(result, s)
@@ -318,7 +329,11 @@ func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 			failure(w, http.StatusNotFound, "session_not_found")
 			return
 		}
+		developerView := developerRole || developerEnding
 		if s.State == to {
+			if developerView {
+				s = s.forDeveloper()
+			}
 			s.ForgottenDevice = false
 			writeJSON(w, http.StatusOK, s)
 			return
@@ -336,7 +351,7 @@ func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 		if !active(to) {
 			s.clearSSH()
 		}
-		a.respond(w, http.StatusOK, s)
+		a.respond(w, http.StatusOK, s, developerView)
 	}
 }
 
@@ -351,7 +366,7 @@ func (a *api) sessionFor(w http.ResponseWriter, r *http.Request, device, develop
 	return s, true
 }
 
-func (a *api) respond(w http.ResponseWriter, status int, s session) {
+func (a *api) respond(w http.ResponseWriter, status int, s session, developerView bool) {
 	if err := a.saveSession(s); err != nil {
 		failure(w, http.StatusInternalServerError, "session_store_failed")
 		return
@@ -359,6 +374,9 @@ func (a *api) respond(w http.ResponseWriter, status int, s session) {
 	if status == http.StatusNoContent {
 		w.WriteHeader(status)
 		return
+	}
+	if developerView {
+		s = s.forDeveloper()
 	}
 	writeJSON(w, status, s)
 }

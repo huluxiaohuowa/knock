@@ -19,9 +19,15 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+const (
+	maxPairingFailures = 5
+	pairingRetryDelay  = time.Minute
+)
+
 var (
-	dnsLabel = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
-	sshUser  = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+	pairingCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
+	dnsLabel           = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+	sshUser            = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 )
 
 type sshConnection struct {
@@ -52,7 +58,8 @@ func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		PublicKey string `json:"public_key"`
+		PublicKey   string `json:"public_key"`
+		PairingCode string `json:"pairing_code"`
 	}
 	if !parseBody(w, r, &req) {
 		return
@@ -71,13 +78,34 @@ func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if active(s.State) && s.DeveloperID == developer && s.SSHKey == canonical {
-		writeJSON(w, http.StatusOK, s)
+		writeJSON(w, http.StatusOK, s.forDeveloper())
 		return
 	}
 	if s.State != "pending" {
 		failure(w, http.StatusConflict, "invalid_state")
 		return
 	}
+	if !pairingCodePattern.MatchString(req.PairingCode) {
+		failure(w, http.StatusBadRequest, "invalid_pairing_code")
+		return
+	}
+	now := a.now()
+	if s.pairingRetryAt.After(now) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(s.pairingRetryAt.Sub(now).Seconds()))))
+		failure(w, http.StatusTooManyRequests, "pairing_rate_limited")
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(req.PairingCode), []byte(s.PairingCode)) != 1 {
+		s.pairingFailures++
+		if s.pairingFailures >= maxPairingFailures {
+			s.pairingFailures = 0
+			s.pairingRetryAt = now.Add(pairingRetryDelay)
+		}
+		a.sessions[s.ID] = s
+		failure(w, http.StatusForbidden, "pairing_code_mismatch")
+		return
+	}
+	s.pairingFailures, s.pairingRetryAt = 0, time.Time{}
 	s.DeveloperID = developer
 	s.State = "requested"
 	if s.Initiator == "customer" {
@@ -89,7 +117,7 @@ func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
 	}
 	s.SSHKey = canonical
 	s.SSHKeyFingerprint = ssh.FingerprintSHA256(key)
-	a.respond(w, http.StatusOK, s)
+	a.respond(w, http.StatusOK, s, true)
 }
 
 func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +159,7 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 		s.State = "ready"
 		s.sshSeenAt = a.now()
 		if a.keepLiveSessions {
-			a.respond(w, http.StatusNoContent, s)
+			a.respond(w, http.StatusNoContent, s, false)
 		} else {
 			a.sessions[s.ID] = s
 			w.WriteHeader(http.StatusNoContent)
@@ -149,7 +177,7 @@ func (a *api) sshReady(w http.ResponseWriter, r *http.Request) {
 	s.WebURL = webURL
 	s.ReadyAt = &now
 	s.sshSeenAt = now
-	a.respond(w, http.StatusNoContent, s)
+	a.respond(w, http.StatusNoContent, s, false)
 }
 
 func validReportedUsers(user string, users []string) bool {
@@ -250,7 +278,7 @@ func (a *api) createSession(w http.ResponseWriter, device, developer, initiator 
 		next.SSHKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 		next.SSHKeyFingerprint = ssh.FingerprintSHA256(key)
 	}
-	a.respond(w, http.StatusCreated, next)
+	a.respond(w, http.StatusCreated, next, developer != "")
 }
 
 func (a *api) approveSSH(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +305,7 @@ func (a *api) approveSSH(w http.ResponseWriter, r *http.Request) {
 	}
 	s.State = "approved"
 	s.ExpiresAt = a.now().Add(provisionTTL)
-	a.respond(w, http.StatusOK, s)
+	a.respond(w, http.StatusOK, s, false)
 }
 
 func readRelayPort(path string) (int, error) {
@@ -355,5 +383,5 @@ func (a *api) keyInstalled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.startAccess(a.now())
-	a.respond(w, http.StatusOK, s)
+	a.respond(w, http.StatusOK, s, false)
 }

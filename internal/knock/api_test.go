@@ -81,9 +81,43 @@ func TestSupportWorkflow(t *testing.T) {
 		t.Fatal("developer queue or device scope is incorrect")
 	}
 
+	for _, item := range list("alice") {
+		if item.PairingCode != "" {
+			t.Fatal("developer list reveals the customer's pairing code")
+		}
+	}
+	if list("device-first")[0].PairingCode != first.PairingCode {
+		t.Fatal("customer list should show its own pairing code")
+	}
+
 	now = now.Add(3 * time.Minute)
 	do(http.MethodPost, "/"+first.ID+"/end", "device-second", nil, 404)
-	claim := sessionFrom(do(http.MethodPost, "/"+first.ID+"/request-ssh", "alice", map[string]string{"public_key": publicKey}, 200))
+	do(http.MethodPost, "/"+first.ID+"/request", "alice", nil, 409)
+	claimPath := "/" + first.ID + "/request-ssh"
+	do(http.MethodPost, claimPath, "alice", map[string]string{"public_key": publicKey}, 400)
+	do(http.MethodPost, claimPath, "alice", map[string]string{"public_key": publicKey, "pairing_code": "1e0000"}, 400)
+	wrong := "999999"
+	if first.PairingCode == wrong {
+		wrong = "999998"
+	}
+	for range maxPairingFailures {
+		do(http.MethodPost, claimPath, "alice", map[string]string{"public_key": publicKey, "pairing_code": wrong}, 403)
+	}
+	correct := map[string]string{"public_key": publicKey, "pairing_code": first.PairingCode}
+	limited := do(http.MethodPost, claimPath, "bob", correct, 429)
+	if limited.Header().Get("Retry-After") != "60" {
+		t.Fatal("pairing rate limit must provide a retry delay")
+	}
+	unclaimed := list("device-first")[0]
+	if unclaimed.State != "pending" || unclaimed.SSHKey != "" || unclaimed.AccessStartedAt != nil ||
+		unclaimed.DeveloperID != "" || unclaimed.RelayPort != 0 {
+		t.Fatal("failed pairing changed the session or provisioned access")
+	}
+	now = now.Add(pairingRetryDelay)
+	claim := sessionFrom(do(http.MethodPost, claimPath, "alice", correct, 200))
+	if claim.PairingCode != "" || sessionFrom(do(http.MethodPost, claimPath, "alice", correct, 200)).PairingCode != "" {
+		t.Fatal("claim or idempotent retry reveals the customer's pairing code")
+	}
 	if claim.State != "approved" || claim.AccessStartedAt == nil || !claim.AccessStartedAt.Equal(now) || !claim.ExpiresAt.Equal(now.Add(25*time.Hour)) {
 		t.Fatalf("customer clock started at the wrong event: %+v", claim)
 	}
@@ -95,7 +129,15 @@ func TestSupportWorkflow(t *testing.T) {
 	if ready.SSH != nil || ready.WebURL != "" {
 		t.Fatal("customer response revealed a relay endpoint")
 	}
-	do(http.MethodPost, "/"+first.ID+"/end", "device-first", nil, 200)
+	for range 2 {
+		ended := sessionFrom(do(http.MethodPost, "/"+first.ID+"/end", "alice", nil, 200))
+		if ended.PairingCode != "" {
+			t.Fatal("developer ending or retry reveals the customer's pairing code")
+		}
+	}
+	if list("device-first")[0].PairingCode != first.PairingCode {
+		t.Fatal("developer redaction changed the customer record")
+	}
 	do(http.MethodPost, "/offer-ssh", "bob", offer, 403)
 	beforeApprove := sessionFrom(do(http.MethodPost, "/offer-ssh", "alice", offer, 201))
 	now = now.Add(5 * time.Minute)
@@ -333,7 +375,7 @@ func TestDeveloperDeclinesAnUnclaimedCustomerRequest(t *testing.T) {
 		devices:    map[string]string{"device": "device-token"},
 		developers: map[string]string{"alice": "alice-token", "bob": "bob-token"},
 		sessions: map[string]session{
-			"waiting": {ID: "waiting", DeviceID: "device", Initiator: "customer", State: "pending", ExpiresAt: now.Add(time.Minute)},
+			"waiting": {ID: "waiting", PairingCode: "012345", DeviceID: "device", Initiator: "customer", State: "pending", ExpiresAt: now.Add(time.Minute)},
 			"claimed": {ID: "claimed", DeviceID: "device", DeveloperID: "alice", Initiator: "customer", State: "approved", ExpiresAt: now.Add(time.Minute)},
 		},
 		now:     func() time.Time { return now },
@@ -353,11 +395,18 @@ func TestDeveloperDeclinesAnUnclaimedCustomerRequest(t *testing.T) {
 	}
 	do(http.MethodPost, "/waiting/decline-request", "device-token", "", 401)
 	do(http.MethodPost, "/claimed/decline-request", "alice-token", "", 409)
-	do(http.MethodPost, "/waiting/decline-request", "alice-token", "", 200)
-	do(http.MethodPost, "/waiting/decline-request", "alice-token", "", 200)
+	for range 2 {
+		declined := do(http.MethodPost, "/waiting/decline-request", "alice-token", "", 200)
+		if bytes.Contains(declined, []byte(`"pairing_code"`)) {
+			t.Fatal("declining without a code must not reveal the customer's code")
+		}
+	}
+	if bytes.Contains(do(http.MethodGet, "", "alice-token", "", 200), []byte(`"pairing_code"`)) {
+		t.Fatal("developer history reveals the customer's code")
+	}
 	do(http.MethodPost, "/waiting/decline-request", "bob-token", "", 404)
 	deviceSessions := do(http.MethodGet, "", "device-token", "", 200)
-	if !bytes.Contains(deviceSessions, []byte(`"state":"denied"`)) {
+	if !bytes.Contains(deviceSessions, []byte(`"state":"denied"`)) || !bytes.Contains(deviceSessions, []byte(`"pairing_code":"012345"`)) {
 		t.Fatal("the device did not receive the decline")
 	}
 	do(http.MethodPost, "/start-ssh", "device-token", `{"duration_minutes":5}`, 201)

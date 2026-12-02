@@ -17,13 +17,15 @@ Developer console with customer requests and open sessions in the workspace, and
 
 | Who starts | What the other party does | When the work timer starts |
 | --- | --- | --- |
-| Customer | An engineer claims the request within 30 minutes and supplies their Ed25519 public key | When the engineer submits the key |
+| Customer | An engineer matches the device UUID or nickname, enters the six-digit code supplied by the customer, and submits their Ed25519 public key within 30 minutes | When the verified claim succeeds |
 | Engineer | On a previously supported device, a customer administrator approves or declines within 30 minutes | When the device installs the approved key |
 
-The initiator sets a work duration in minutes or hours. Both sides see the same requested duration. Both parties see one session ID and
-the same six-digit pairing code. The code is for confirmation and takes
-no input. The developer console accepts a pasted public key or a `.pub`
-file. The engineer keeps the private key on their own computer.
+The initiator sets a work duration in minutes or hours. Both sides see the same requested duration.
+When a customer starts a request, the six-digit code appears in V-Knock.
+The engineer can type or paste the code into the six boxes on the selected request.
+For an engineer's offer, the console shows the target nickname and UUID, and the customer responds with **Approve** or **Decline** in V-Knock.
+The developer console accepts a pasted public key or a `.pub` file.
+The engineer keeps the private key on their own computer.
 
 When both relay bindings are ready, the console shows the server address,
 SSH port and username, a copyable SSH command, and a VOS management link.

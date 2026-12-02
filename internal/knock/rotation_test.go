@@ -31,8 +31,6 @@ func TestRotateRelayWithActiveSupport(t *testing.T) {
 	require.NoError(err)
 	key, err := ssh.NewPublicKey(pub)
 	require.NoError(err)
-	keyBody, err := json.Marshal(map[string]string{"public_key": string(ssh.MarshalAuthorizedKey(key))})
-	require.NoError(err)
 
 	call := func(method, suffix, credential, body string, status int) []byte {
 		t.Helper()
@@ -48,6 +46,10 @@ func TestRotateRelayWithActiveSupport(t *testing.T) {
 		var pending, approved session
 		require.NoError(json.Unmarshal(call("POST", "/start-ssh", "device-token", `{"duration_minutes":30}`, 201), &pending))
 		require.Zero(pending.RelayPort)
+		keyBody, err := json.Marshal(map[string]string{
+			"public_key": string(ssh.MarshalAuthorizedKey(key)), "pairing_code": pending.PairingCode,
+		})
+		require.NoError(err)
 		require.NoError(json.Unmarshal(call("POST", "/"+pending.ID+"/request-ssh", "developer-token", string(keyBody), 200), &approved))
 		return approved
 	}

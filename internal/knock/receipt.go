@@ -27,5 +27,5 @@ func (a *api) receiveOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	now := a.now()
 	s.ReceivedAt = &now
-	a.respond(w, http.StatusNoContent, s)
+	a.respond(w, http.StatusNoContent, s, false)
 }
