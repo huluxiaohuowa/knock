@@ -14,7 +14,7 @@ x-support-relay: &support-relay
 
 services:
   control:
-    image: ${KNOCK_CONTROL_IMAGE:-__KNOCK_IMAGE__}
+    image: ${KNOCK_CONTROL_IMAGE:-${KNOCK_IMAGE:?Run deploy.sh to select a Knock image}}
     network_mode: host
     restart: unless-stopped
     env_file: ./config/knock.env
@@ -29,16 +29,16 @@ services:
       - ./state:/var/lib/knock
   relay-a:
     <<: *support-relay
-    image: ${KNOCK_RELAY_A_IMAGE:-__KNOCK_IMAGE__}
+    image: ${KNOCK_RELAY_A_IMAGE:-${KNOCK_IMAGE:?Run deploy.sh to select a Knock image}}
     command: ["-c", "/etc/knock/relay-a.toml"]
   relay-b:
     <<: *support-relay
-    image: ${KNOCK_RELAY_B_IMAGE:-__KNOCK_IMAGE__}
+    image: ${KNOCK_RELAY_B_IMAGE:-${KNOCK_IMAGE:?Run deploy.sh to select a Knock image}}
     command: ["-c", "/etc/knock/relay-b.toml"]
   legacy-frp:
     <<: *relay
     profiles: ["frp"]
-    image: ${KNOCK_LEGACY_IMAGE:-__KNOCK_IMAGE__}
+    image: ${KNOCK_LEGACY_IMAGE:-${KNOCK_IMAGE:?Run deploy.sh to select a Knock image}}
     environment:
       KNOCK_ADMIN_PASSWORD: ${KNOCK_ADMIN_PASSWORD:?Set KNOCK_ADMIN_PASSWORD in the private .env file}
       KNOCK_FRP_DASHBOARD_PORT: ${KNOCK_FRP_DASHBOARD_PORT:-7500}

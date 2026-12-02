@@ -37,5 +37,7 @@ node_modules/
 .superpowers/
 
 # Private HTTPS deployment settings
+.env
 .https.env
 control-ca.pem
+.knock-deploy.lock

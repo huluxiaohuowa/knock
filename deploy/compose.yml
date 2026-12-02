@@ -1,6 +1,6 @@
 services:
   knock:
-    image: ${KNOCK_IMAGE:-__KNOCK_IMAGE__}
+    image: ${KNOCK_IMAGE:?Run deploy.sh to select a Knock image}
     network_mode: host
     restart: unless-stopped
     env_file: ./config/knock.env

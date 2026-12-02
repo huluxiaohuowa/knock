@@ -70,27 +70,23 @@ jobs:
             trap 'rm -rf "$DOCKER_CONFIG"' EXIT
             printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$registry" "$SWR_DOCKER_AUTH" > "$DOCKER_CONFIG/config.json"
           fi
-          mkdir -p release image
+          mkdir -p release image stage
           cp /etc/ssl/certs/ca-certificates.crt image/
           for arch in amd64 arm64; do
-            stage="stage/$arch"
-            mkdir -p "$stage"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags frps -ldflags '-s -w' -o "$stage/frps" ./cmd/frps
-            image="knock-frps:$VERSION-$arch"
+            binary="stage/frps-$arch"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags frps -ldflags '-s -w' -o "$binary" ./cmd/frps
             if [[ "$PUBLISH" == true ]]; then
               image="$registry/huluxiaohuowa/knock:$VERSION-$arch"
-              cp "$stage/frps" image/
+              cp "$binary" image/frps
               docker buildx build --load --provenance=false --sbom=false --platform "linux/$arch" \
                 --file dockerfiles/Dockerfile-for-release --tag "$image" image/
               timeout 180 docker push "$image"
               docker manifest inspect "$image" >/dev/null
             fi
-            cp LICENSE KNOCK.md README.md README_zh.md "$stage/"
-            cp -R deploy/. "$stage/"
-            cp dockerfiles/Dockerfile-for-release "$stage/Dockerfile"
-            sed -i "s|__KNOCK_IMAGE__|$image|g" "$stage"/compose*.yml
-            tar -czf "release/knock_${VERSION}_linux_${arch}.tar.gz" -C "$stage" .
           done
+          cp LICENSE KNOCK.md README.md README_zh.md stage/
+          cp -R deploy/. stage/
+          tar -czf release/knock-linux.tar.gz -C stage .
           (cd release && sha256sum *.tar.gz > SHA256SUMS)
       - name: Publish the tagged release
         if: steps.release.outputs.publish == 'true'

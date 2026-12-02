@@ -38,11 +38,12 @@ Knock 是自托管的远程协助中继和开发者协助台。配合
 
 ## Docker Compose 部署
 
-从 [GitHub Releases](https://github.com/huluxiaohuowa/knock/releases/latest)
-下载与你的 Linux 主机架构匹配的包，用同一版本的 `SHA256SUMS` 校验后解压。
-包内的 Compose 已写入对应架构的镜像地址。镜像存放在
-`swr.cn-east-3.myhuaweicloud.com/huluxiaohuowa/knock`，标签为
-`<版本>-amd64` 或 `<版本>-arm64`。需要认证时，先用有拉取权限的账号登录 SWR。
+从 [最新 Release](https://github.com/huluxiaohuowa/knock/releases/latest)
+下载 `knock-linux.tar.gz`，用同版 `SHA256SUMS` 校验后解压。AMD64 和 ARM64
+共用这一个部署包。主机需要 Docker Compose v2、Bash、curl、Python 3 和 flock。
+部署脚本会识别主机架构，直接查询华为云 SWR 的最新正式标签并匿名拉取公开镜像。
+部署机器无需访问 GitHub，可以在其他机器下载并校验安装包后再传过去。
+可以用 `./deploy.sh image` 查看镜像地址，或设置 `KNOCK_VERSION` 固定版本。
 
 ### 准备配置
 
@@ -89,12 +90,12 @@ cp -n .env.example .env
 TOML、监听端口和令牌。
 
 ```bash
-docker compose pull
-docker compose up -d
+./deploy.sh single
 docker compose logs knock
 ```
 
-也可以直接运行发布包里的 `./frps -c frps.toml`。
+同一个包也包含两个原生二进制。AMD64 运行 `./frps-amd64 -c frps.toml`，
+ARM64 运行 `./frps-arm64 -c frps.toml`。
 
 ### 使用自己的域名和自动 HTTPS
 
@@ -148,22 +149,21 @@ Knock 0.1.14 和 V-Knock 0.0.13 起，受管设备掉线时会保留协助到原
 cp -n config/relay-a.toml.example config/relay-a.toml
 cp -n config/relay-b.toml.example config/relay-b.toml
 # Edit both TOMLs and config/knock.env before starting containers.
-printf '%s\n' 7100 > state/relay-port
-docker compose -f compose.rolling.yml up -d control relay-a
+./deploy.sh
 ```
 
-**以后升级。** 以下假设 `relay-a` 正在承载会话，`relay-b` 可用于新版。
-把对应架构的新版镜像写入解压目录的 `.env`。只拉取并启动 `relay-b`，
-确认新版入口与端口范围可转发后，再通过原子替换选择文件把新批准的会话指向它。
+**更新现有部署。** 从新版部署包复制 `deploy.sh` 到原来的 Compose 目录。
+保留现有 Compose 和配置文件。脚本会拉取新版，并在目标启动成功后把镜像版本写入原有的 `.env`。
 
-```dotenv
-KNOCK_RELAY_B_IMAGE=swr.cn-east-3.myhuaweicloud.com/huluxiaohuowa/knock:VERSION-amd64
-```
+以下假设当前选中 `relay-a`。把 `KNOCK_CONTROL_URL` 设成现有控制台的 HTTPS 地址，
+使用私有 CA 时还需设置 `KNOCK_CONTROL_CA`。脚本只更新 `relay-b`，如果该中继
+已被选中、仍有会话，或还有未分配中继的活跃会话，会拒绝替换。
+验证新版中继和转发端口可用后，再切换新批准的会话。
 
 ```bash
-docker compose -f compose.rolling.yml pull relay-b
-docker compose -f compose.rolling.yml up -d --no-deps relay-b
-# After validating relay-b, switch new approvals.
+export KNOCK_CONTROL_URL=https://knock.example.com:28443
+./deploy.sh upgrade relay-b
+# 验证 relay-b 后，将新批准的会话切过去。
 selector=$(mktemp state/.relay-port.XXXXXX)
 printf '%s\n' 7101 > "$selector"
 mv -f "$selector" state/relay-port
@@ -186,13 +186,14 @@ unset operator_token
 把选择文件原子切回 7100，两边都保留到各自会话结束。调试期间可以查看目标
 容器的日志；有活跃会话时，避免执行不指定服务的 `up -d` 或 `down`。
 
-升级控制服务是独立步骤，可以等会话自然排空后再更新 `control`，保持 HTTPS
-地址和持久化目录。中继滚动升级期间无需更新 `control`。详见
+旧中继排空后可运行 `./deploy.sh upgrade relay-a`。若要更新控制服务，先暂停新会话
+接入并排空，再运行 `./deploy.sh upgrade control --maintenance`。单容器部署也要先
+暂停接入并排空，再运行 `./deploy.sh upgrade single --maintenance`。验证通过后恢复接入。详见
 [滚动升级与控制服务](KNOCK.md#rolling-relay-upgrades)。
 
 ### 从一体部署迁移
 
-1. 下载并校验新版，用新版的 `frps verify -c frps.toml` 检查当前配置。用独立的监听地址、测试设备和状态目录验证新版，确认 SSH 和 VOS 两条通道都可用。
+1. 下载并校验新版，用对应架构的二进制执行 `verify -c frps.toml` 检查当前配置。用独立的监听地址、测试设备和状态目录验证新版，确认 SSH 和 VOS 两条通道都可用。
 2. 在现有 HTTPS 入口临时拦截[排空步骤](KNOCK.md#draining-before-an-upgrade)所列的会话创建和批准接口。旧中继继续运行，保留转发端口和心跳。等正在处理的批准请求返回，再等所有 `approved` 和 `ready` 会话自然结束或到期。
 3. 保持暂停接入，再次检查线上会话。如果仍有协助，或无法暂停新会话接入，就保留线上进程并推迟切换。排空后备份配置和状态，沿用原入口启动新版，确认 HTTPS 正常并用测试设备验证 SSH 和 VOS 两条通道，再恢复接入。保留上一版供回滚。
 

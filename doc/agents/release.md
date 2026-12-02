@@ -21,12 +21,13 @@ inherited upstream FRP tags. Historical `knock-vX.Y.Z` tags remain valid.
 When an upstream tag already uses that version, the helper uses
 `vX.Y.Z+knock`. The release title remains `vX.Y.Z`.
 The workflow publishes Linux AMD64 and ARM64 images through the
-`SWR_DOCKER_AUTH` repository secret. It packages the same binaries with
-architecture-specific Compose files, publishes the archives with their
-SHA-256 checksums and marks the `vX.Y.Z` release as Latest.
+`SWR_DOCKER_AUTH` repository secret. It publishes a single `knock-linux.tar.gz` bundle with both binaries,
+shared Compose templates, and the deployment script, along with
+`SHA256SUMS`. The script finds the latest public image tag directly in SWR.
+GitHub marks the `vX.Y.Z` release as Latest.
 Schedule and manual workflow runs on a branch build snapshots. To
 publish, run the helper or trigger the workflow with a Knock tag.
 
-Verify both published archives and their checksums before deploying.
+Verify the published archive and its checksum before deploying.
 Follow the [rolling Docker update procedure](../../README.md#rolling-upgrades-with-docker)
 and the production authorization rules in [AGENTS.md](../../AGENTS.md).

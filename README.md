@@ -45,13 +45,13 @@ Supported devices are sorted by the most recent successful connection. Drag the 
 
 ## Docker Compose deployment
 
-Download the archive for your Linux architecture from
-[GitHub Releases](https://github.com/huluxiaohuowa/knock/releases/latest),
-verify it against that release’s `SHA256SUMS`, and extract it. Compose points
-to the architecture-specific image in
-`swr.cn-east-3.myhuaweicloud.com/huluxiaohuowa/knock` with a
-`<version>-amd64` or `<version>-arm64` tag. If the image requires
-authentication, sign in to SWR with an account that can pull it.
+Download `knock-linux.tar.gz` from the [latest release](https://github.com/huluxiaohuowa/knock/releases/latest)
+and verify it against its `SHA256SUMS`. This bundle contains both Linux binaries and the same deployment files for
+AMD64 and ARM64. It requires Docker Compose v2, Bash, curl, Python 3,
+and flock. The deployment script detects the host architecture, queries Huawei SWR
+for the latest stable image tag, and pulls that public image without
+a registry login or a GitHub connection on the deployment host. Use `./deploy.sh image` to print the image
+or set `KNOCK_VERSION` to select a specific release.
 
 ### Prepare the configuration
 
@@ -102,12 +102,12 @@ single container on a deployment that can tolerate downtime, copy
 as follows. Existing FRP installations can keep their TOML, ports, and tokens.
 
 ```bash
-docker compose pull
-docker compose up -d
+./deploy.sh single
 docker compose logs knock
 ```
 
-For a native installation, run the archive’s `./frps -c frps.toml`.
+For a native installation, run `./frps-amd64 -c frps.toml` on AMD64 or
+`./frps-arm64 -c frps.toml` on ARM64.
 
 ### Use your own domain with automatic HTTPS
 
@@ -173,22 +173,23 @@ services. Set a separate operator token in `knock.env` and run:
 cp -n config/relay-a.toml.example config/relay-a.toml
 cp -n config/relay-b.toml.example config/relay-b.toml
 # Edit both TOMLs and config/knock.env before starting containers.
-printf '%s\n' 7100 > state/relay-port
-docker compose -f compose.rolling.yml up -d control relay-a
+./deploy.sh
 ```
 
-**Upgrade later.** This example assumes `relay-a` is in use and `relay-b`
-is available. Put the new architecture-specific image tag in `.env` in the
-extracted directory. Pull and start only `relay-b`. Verify the new relay
-and its port pool before atomically selecting it for new approvals.
+**Update an existing deployment.** Copy only `deploy.sh` from the latest
+bundle into its Compose directory. The script pulls the selected image and
+pins it in the existing `.env` after the target starts. Leave the custom
+Compose files and other settings in place.
 
-```dotenv
-KNOCK_RELAY_B_IMAGE=swr.cn-east-3.myhuaweicloud.com/huluxiaohuowa/knock:VERSION-amd64
-```
+This example assumes `relay-a` is selected. Supply the existing HTTPS
+control URL. Set `KNOCK_CONTROL_CA` if it uses a private CA. The script
+updates just `relay-b` and refuses to replace it if it is selected, has
+live sessions, or there are active sessions without an assigned relay.
+Verify the relay and its port pool before switching new approvals.
 
 ```bash
-docker compose -f compose.rolling.yml pull relay-b
-docker compose -f compose.rolling.yml up -d --no-deps relay-b
+export KNOCK_CONTROL_URL=https://knock.example.com:28443
+./deploy.sh upgrade relay-b
 # After validating relay-b, switch new approvals.
 selector=$(mktemp state/.relay-port.XXXXXX)
 printf '%s\n' 7101 > "$selector"
@@ -214,14 +215,17 @@ Switch the roles of A and B for the next upgrade. To revert new approvals,
 atomically select 7100 again and keep both relays running until each old
 session has finished. Avoid unqualified `up -d` or `down` with active sessions.
 
-Upgrade the control container separately after its active sessions drain,
-with the existing HTTPS address and persistent directory. A rolling relay
-upgrade can leave the control container running on its current image. See
+After the old relay has drained, use `./deploy.sh upgrade relay-a` to
+bring it up to the same version. To replace the control container, pause
+new admissions and drain all sessions, then run
+`./deploy.sh upgrade control --maintenance`. A single-container deployment
+uses `./deploy.sh upgrade single --maintenance` after the same manual drain.
+Keep admissions paused until verification passes. See
 [control-service upgrades](KNOCK.md#rolling-relay-upgrades).
 
 ### Migrate an all-in-one installation
 
-1. Download and check the new release, then run its `frps verify -c frps.toml`
+1. Download and check the new release, then run the bundled binary’s `verify -c frps.toml`
    against your current configuration. Test the new server separately with
    separate listeners, test devices, and a separate state directory. Verify
    both SSH and VOS access before touching the live relay.
