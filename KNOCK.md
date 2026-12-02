@@ -165,7 +165,7 @@ are rejected.
 | POST | `/{id}/resume` | Device owning the session | Empty body and no query. Returns 200 JSON `{"token":"<64 lowercase hexadecimal characters>"}`. The same authorization returns the same credential. Use it as `knock_resume_token` metadata on the two managed FRP proxies only. Missing or wrong-role bearer returns 401, another device or unknown session returns 404, and a disabled capability, missing assigned relay, or unsupported session state returns 409. A request body returns 400 and a state write failure returns 500. |
 | POST | `/{id}/deny` | Device | 200, requested → denied |
 | POST | `/{id}/decline-request` | Developer | Empty body; 200, unclaimed customer request pending → denied. The device sees the declined result and may start a new request |
-| POST | `/{id}/end` | Device | 200, active → ended |
+| POST | `/{id}/end` | Device or owning developer | Empty body. 200, active → ended and the session keys and relay authorization are revoked. 404 `session_not_found` if unowned. An already-ended owned session is idempotent. |
 | POST | empty | Device | 201, legacy approval-only flow, pending for 30 minutes |
 | POST | `/{id}/request` | Developer | 200, legacy pending → requested |
 | POST | `/{id}/approve` | Device | 200, legacy requested → approved |

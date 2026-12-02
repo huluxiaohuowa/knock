@@ -41,12 +41,18 @@
     </header>
 
     <el-dialog v-model="aboutOpen" :title="supportText('About Knock', '关于 Knock')" width="min(90vw, 34rem)">
-      <dl v-if="buildInfo" style="overflow-wrap: anywhere">
-        <dt>{{ supportText('Version', '版本') }}</dt><dd>{{ buildInfo.version }}</dd>
-        <dt>{{ supportText('Control image', '控制服务镜像') }}</dt>
-        <dd><code>{{ buildInfo.image || supportText('Native executable', '原生二进制') }}</code></dd>
+      <dl style="overflow-wrap: anywhere">
+        <dt>{{ supportText('Console version', '控制台版本') }}</dt>
+        <dd>{{ frontendVersion || supportText('Development', '开发版') }}</dd>
+        <dt>{{ supportText('Control service version', '控制服务版本') }}</dt>
+        <dd>{{ controlVersion || supportText('Unavailable', '暂不可用') }}</dd>
+        <dt>{{ supportText('Control service image', '控制服务镜像') }}</dt>
+        <dd><code>{{ controlImage || supportText('Unavailable', '暂不可用') }}</code></dd>
+        <template v-if="upgradeStatus && upgradeMessage(upgradeStatus.phase)">
+          <dt>{{ supportText('Upgrade', '升级进度') }}</dt>
+          <dd>{{ upgradeStatus.target_version }} · {{ upgradeMessage(upgradeStatus.phase) }}</dd>
+        </template>
       </dl>
-      <p v-else>{{ aboutError ? supportText('Build information is unavailable.', '无法读取构建信息。') : supportText('Loading…', '正在加载…') }}</p>
     </el-dialog>
 
     <div class="layout">
@@ -123,7 +129,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDark, useWindowSize } from '@vueuse/core'
 import { Moon, Sunny } from '@element-plus/icons-vue'
@@ -131,22 +137,24 @@ import GitHubIcon from './assets/icons/github.svg?component'
 import knockLogo from './assets/knock.png'
 import { useResponsive } from './composables/useResponsive'
 import { supportText } from './composables/supportLocale'
+import { controlBuild, frontendVersion, refreshKnockBuildInfo, upgradeMessage, upgradeStatus } from './composables/knockBuildInfo'
 
 const supportOnly = window.location.pathname.startsWith('/support/')
 const aboutOpen = ref(false)
-const aboutError = ref(false)
-const buildInfo = ref<{version: string; image: string}>()
-async function openAbout() {
+const controlImage = computed(() => controlBuild.value?.image || upgradeStatus.value?.control_image || '')
+const controlVersion = computed(() => controlBuild.value?.version ||
+  controlImage.value.match(/:([0-9]+[.][0-9]+[.][0-9]+)-(amd64|arm64)$/)?.[1])
+function openAbout() {
   aboutOpen.value = true
-  aboutError.value = false
-  try {
-    const response = await fetch('/support/about.json', { cache: 'no-store' })
-    if (!response.ok) throw new Error('about')
-    buildInfo.value = await response.json()
-  } catch {
-    aboutError.value = true
-  }
+  void refreshKnockBuildInfo()
 }
+let metadataPoll: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  if (!supportOnly) return
+  void refreshKnockBuildInfo()
+  metadataPoll = setInterval(() => void refreshKnockBuildInfo(), 5000)
+})
+onUnmounted(() => clearInterval(metadataPoll))
 const supportLabel = computed(() => supportText('Remote support', '远程协助'))
 const route = useRoute()
 const isDark = useDark()

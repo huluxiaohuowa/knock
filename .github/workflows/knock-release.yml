@@ -50,6 +50,8 @@ jobs:
       - name: Build the support console
         if: steps.release.outputs.version != ''
         working-directory: web
+        env:
+          VITE_KNOCK_VERSION: ${{ steps.release.outputs.version }}
         run: |
           npm ci --no-audit --no-fund
           npm run build --workspace frps
@@ -87,6 +89,8 @@ jobs:
           done
           cp LICENSE KNOCK.md README.md README_zh.md stage/
           cp -R deploy/. stage/
+          cp -R web/frps/dist stage/console-dist
+          printf '%s\n' "$VERSION" > stage/console-dist/build-version
           tar -czf release/knock-linux.tar.gz -C stage .
           (cd release && sha256sum *.tar.gz > SHA256SUMS)
       - name: Publish the tagged release

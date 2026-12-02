@@ -1,5 +1,31 @@
 # Sourced by deploy.sh with its deployment lock held.
 
+report_upgrade() {
+    [[ -n ${KNOCK_UPGRADE_STATUS_DIR:-} ]] || return 0
+    local current
+    current=$(service_image control)
+    python3 - "$KNOCK_UPGRADE_STATUS_DIR" "$1" "${image##*:}" "$current" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+directory, phase, tag, control_image = sys.argv[1:]
+destination = Path(directory) / "upgrade-status.json"
+with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as status:
+    temporary = Path(status.name)
+    try:
+        json.dump({"phase": phase, "target_version": tag.rsplit("-", 1)[0],
+                   "control_image": control_image}, status)
+        status.flush()
+        os.chmod(temporary, 0o644)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+PY
+}
+
 select_relay() {
     local temporary
     temporary=$(mktemp state/.relay-port.XXXXXX)
@@ -115,6 +141,8 @@ rolling_upgrade() {
     esac
     [[ -n $(service_image "$selected") ]] || die 'The selected relay is not in this Compose project.'
     roll_status "$alternate_port" >/dev/null
+    report_upgrade staging
+    trap 'if (( $? != 0 )); then report_upgrade failed || true; fi' EXIT
     docker pull "$image"
 
     if [[ $(service_image "$selected") != "$image" ]]; then
@@ -139,6 +167,7 @@ rolling_upgrade() {
     fi
 
     if [[ $(service_image "$alternate") != "$image" ]]; then
+        report_upgrade waiting_relay
         printf 'Waiting for %s to drain before replacing it.\n' "$alternate"
         while :; do
             counts=$(roll_status "$alternate_port")
@@ -150,6 +179,7 @@ rolling_upgrade() {
     fi
 
     if [[ $prior_control != "$image" ]]; then
+        report_upgrade waiting_control
         printf 'Waiting for all support sessions to finish before updating control.\n'
         selected_port=$(<state/relay-port)
         recover_control() {
@@ -159,7 +189,7 @@ rolling_upgrade() {
                 rm -f "$pause_marker"
             fi
         }
-        trap recover_control EXIT
+        trap 'result=$?; recover_control; if (( result != 0 )); then report_upgrade failed || true; fi' EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
         while :; do
@@ -175,13 +205,15 @@ rolling_upgrade() {
             fi
             sleep 3
         done
+        report_upgrade updating_control
         "${rolling[@]}" stop control
         select_relay "$selected_port"
         env "KNOCK_CONTROL_IMAGE=$image" "${rolling[@]}" up -d --no-deps --pull never --wait --wait-timeout 30 control
         roll_status 0 >/dev/null
         save_pin KNOCK_CONTROL_IMAGE
         rm -f "$pause_marker"
-        trap - EXIT INT TERM
     fi
+    report_upgrade complete
+    trap - EXIT INT TERM
     printf 'Both support relays and the control service now run %s.\n' "$image"
 }

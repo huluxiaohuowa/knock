@@ -38,6 +38,8 @@ Knock 是自托管的远程协助中继和开发者协助台。配合
 
 同一浏览器用相同 HTTPS 地址打开新标签页时，可继续使用当前登录会话。点击页头「关于」可查看 Knock 版本和当前控制服务镜像。
 
+控制台可选中自己负责的会话并点击「结束协助」。只会撤销该会话的两个访问端口和临时公钥。
+
 ## Docker Compose 部署
 
 从 [最新 Release](https://github.com/huluxiaohuowa/knock/releases/latest)
@@ -124,6 +126,18 @@ Caddy 为配置中的域名签发和续期公网证书，升级时保留 `caddy-
 未启用此服务时，Knock 继续使用原有 TLS 文件，不触发 ACME 签发。
 新增或更新这个独立项目时，现有 Knock 控制服务和中继继续运行，设备原有地址和协助端口仍可使用。
 实际部署的 `.https.env` 和私钥保存在部署机器上。
+
+### 独立更新控制台前端
+
+发布包包含独立的静态控制台。解压后运行 `./deploy-console.sh /HTTPS部署目录`，
+将 `compose.console.yml` 和 `config/console.Caddyfile` 复制到 HTTPS 部署目录，
+运行 `docker compose -p knock-console -f compose.console.yml up -d` 启动本机前端。
+HTTPS 代理使用 `config/https.split.Caddyfile`，同一个域名下的 API 仍交给现有控制服务。
+已有 Caddy 部署应先验证配置再平滑重载。后续更新前端只需再次运行 `deploy-console.sh`。
+
+「关于」分别显示控制台和控制服务版本。执行 `deploy.sh upgrade` 时将
+`KNOCK_UPGRADE_STATUS_DIR` 指向 HTTPS 部署的 `console/` 绝对路径，就能在控制台和
+「关于」里看到升级进度，包括正在等待旧中继或全部协助结束。
 
 ## 升级时保留现有协助
 

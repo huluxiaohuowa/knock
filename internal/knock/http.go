@@ -283,7 +283,8 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		device, developer := identity(r, a.devices), a.developer(r)
-		if (developerRole && developer == "") || (!developerRole && device == "") {
+		developerEnding := to == "ended" && device == "" && developer != ""
+		if (developerRole && developer == "") || (!developerRole && device == "" && !developerEnding) {
 			failure(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -294,6 +295,10 @@ func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 		defer a.mu.Unlock()
 		s, ok := a.sessionFor(w, r, device, developer)
 		if !ok {
+			return
+		}
+		if developerEnding && s.DeveloperID != developer {
+			failure(w, http.StatusNotFound, "session_not_found")
 			return
 		}
 		if s.State == to {

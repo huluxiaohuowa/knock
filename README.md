@@ -30,8 +30,9 @@ SSH port and username, a copyable SSH command, and a VOS management link.
 The SSH and HTTPS bindings have separate ports in `28000–38000/TCP`.
 After a brief relay disconnect, reconnect to SSH or reload the VOS page
 using the same ports once the device reconnects within the heartbeat window.
-A device can have multiple concurrent support sessions. Closing a session
-releases its two ports and its key without interrupting another engineer.
+A device can have multiple concurrent support sessions. In the console,
+select an owned session and choose **End support** to release its two ports
+and key. The customer sees the session as ended.
 
 Select a previously supported device in the left sidebar to offer support. You can remove a device from your list after its active sessions end. A later completed session adds the device again.
 
@@ -141,6 +142,23 @@ omitted, Knock uses its existing TLS files and there is no ACME issuance.
 Starting or updating this separate project leaves the Knock control and
 relay containers running. Existing device URLs and support ports continue
 to work. Keep the production `.https.env` and TLS keys local to the deployment.
+
+### Update the console independently
+
+The release includes static console files. From the extracted release, run
+`./deploy-console.sh /path/to/https-deployment`. Copy `compose.console.yml`
+and `config/console.Caddyfile` to that HTTPS deployment and start the
+loopback console with `docker compose -p knock-console -f compose.console.yml up -d`.
+Use `config/https.split.Caddyfile` for the HTTPS proxy. It serves the console
+through the same public address and sends API requests to the current control
+service. For an existing Caddy deployment, validate and gracefully reload the
+proxy configuration. Later console releases only require rerunning
+`deploy-console.sh`.
+
+In **About**, compare the console and control versions. To display the
+rolling-upgrade progress there and in the console, set
+`KNOCK_UPGRADE_STATUS_DIR` to the absolute path of that deployment's
+`console/` directory when running `deploy.sh upgrade`.
 
 ## Upgrade without interrupting support
 

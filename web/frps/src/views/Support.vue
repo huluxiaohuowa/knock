@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import DeviceAliasEditor from '../components/DeviceAliasEditor.vue'
+import { controlBuild, upgradeMessage, upgradeStatus } from '../composables/knockBuildInfo'
 import { supportLocale, supportText as t, type SupportLocale } from '../composables/supportLocale'
 
 interface Session {
@@ -335,6 +336,24 @@ async function importPublicKey(event: Event) {
   }
 }
 
+async function endSupport() {
+  const current = session.value
+  if (!current?.developer_id || loading.value ||
+    !window.confirm(t(`End support ${current.pairing_code} and close both access ports?`,
+      `结束协助 ${current.pairing_code} 并关闭两个访问端口？`))) return
+  loading.value = true
+  try {
+    const ended = await api<Session>(`/${current.id}/end`, undefined, 'POST')
+    sessions.value = sessions.value.map(item => item.id === ended.id ? ended : item)
+    selected.value = pending.value[0]?.id ?? openSessions.value[0]?.id ?? ''
+    error.value = ''
+  } catch (cause) {
+    error.value = String(cause)
+  } finally {
+    loading.value = false
+  }
+}
+
 async function declineRequest() {
   const request = session.value
   if (!request || !canClaim.value || loading.value) return
@@ -428,6 +447,8 @@ onUnmounted(() => clearInterval(clock))
       </div>
     </div>
 
+    <p v-if="upgradeStatus && upgradeStatus.phase !== 'complete' && upgradeMessage(upgradeStatus.phase)"
+      class="panel" role="status">{{ upgradeStatus.target_version }} · {{ upgradeMessage(upgradeStatus.phase) }}</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <Teleport to="#knock-support-sidebar">
       <section v-if="token" class="device-sidebar" aria-labelledby="knock-device-heading">
@@ -573,6 +594,8 @@ onUnmounted(() => clearInterval(clock))
           {{ t('Open VOS', '打开 VOS 页面') }}
         </a>
       </div>
+      <button v-if="controlBuild?.developer_can_end && session.developer_id" type="button"
+        class="decline-request" :disabled="loading" @click="endSupport">{{ t('End support', '结束协助') }}</button>
     </article>
 
     <Teleport to="body" :disabled="canClaim">

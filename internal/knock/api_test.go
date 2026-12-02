@@ -436,3 +436,37 @@ func TestAliasWhileWaitingAndDeviceRecency(t *testing.T) {
 		t.Fatalf("incorrect offer receipt: %#v", saved)
 	}
 }
+
+func TestDeveloperEndsOnlyOwnedSupport(t *testing.T) {
+	now := time.Now().UTC()
+	a := &api{
+		now:        func() time.Time { return now },
+		devices:    map[string]string{"node": "device-token"},
+		developers: map[string]string{"alice": "alice-token", "bob": "bob-token"},
+		sessions: map[string]session{
+			"first":   {ID: "first", DeviceID: "node", DeveloperID: "alice", State: "reconnecting", ExpiresAt: now.Add(time.Hour), resumeToken: "resume"},
+			"second":  {ID: "second", DeviceID: "node", DeveloperID: "bob", State: "approved", ExpiresAt: now.Add(time.Hour)},
+			"waiting": {ID: "waiting", DeviceID: "node", State: "pending", ExpiresAt: now.Add(time.Hour)},
+		},
+	}
+	routes := a.routes()
+	end := func(bearer, id string, want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, basePath+"/"+id+"/end", nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		w := httptest.NewRecorder()
+		routes.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("end %s: got %d, want %d", id, w.Code, want)
+		}
+	}
+	end("alice-token", "waiting", 404)
+	end("alice-token", "second", 404)
+	end("alice-token", "first", 200)
+	end("alice-token", "first", 200)
+	if a.sessions["first"].State != "ended" || a.sessions["first"].resumeToken != "" ||
+		a.sessions["second"].State != "approved" || a.sessions["waiting"].State != "pending" {
+		t.Fatal("ending one session affected another or failed to revoke its resume credential")
+	}
+	end("device-token", "second", 200)
+}

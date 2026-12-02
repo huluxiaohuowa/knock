@@ -37,7 +37,9 @@ func Serve(listener net.Listener, control *http.Server, frontend fs.FS) error {
 	mux.Handle(basePath, control.Handler)
 	mux.Handle(basePath+"/", control.Handler)
 	mux.HandleFunc("GET /support/about.json", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"version": BuildVersion, "image": os.Getenv("KNOCK_BUILD_IMAGE")})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"version": BuildVersion, "image": os.Getenv("KNOCK_BUILD_IMAGE"), "developer_can_end": true,
+		})
 	})
 	mux.Handle("GET /support/", http.StripPrefix("/support/", http.FileServerFS(frontend)))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
