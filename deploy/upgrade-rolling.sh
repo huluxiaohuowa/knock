@@ -68,13 +68,15 @@ sys.exit(json.load(sys.stdin).get("error") != "relay_selection_unavailable")
 }
 
 snapshot_busy() {
-    python3 - <<'PY'
+    local control_id
+    control_id=$("${rolling[@]}" ps --quiet control)
+    [[ -n $control_id ]] || die 'Cannot read the session snapshot without the running control.'
+    docker cp "$control_id:/var/lib/knock/sessions.json" - | tar -xO | python3 -c '
 from datetime import datetime, timezone
 import json
 import sys
 
-with open("state/sessions.json") as snapshot:
-    sessions = json.load(snapshot)
+sessions = json.load(sys.stdin)
 now = datetime.now(timezone.utc)
 for session in sessions.values():
     if session["state"] not in ("approved", "ready", "reconnecting"):
@@ -85,7 +87,7 @@ for session in sessions.values():
         break
 else:
     print("no")
-PY
+'
 }
 
 rolling_upgrade() {
