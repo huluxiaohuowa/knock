@@ -198,3 +198,11 @@ Knock 基于 Apache 2.0 许可的 [FRP](https://github.com/fatedier/frp)，独�
 GitHub 发布，设备端 V-Knock 按 VOS 应用流程交付。
 
 同一会话授权多个设备账号时，协助台分别显示每个账号的 SSH 命令。
+
+### 新设备自动登记
+
+在启用了会话恢复的滚动部署中，在 `config/knock.env` 设置 `KNOCK_SELF_ENROLLMENT=1`，并配置 `KNOCK_SSH_HOST`。启用前先升级协助中继和控制服务。VOS 应用包须指向这个 HTTPS 控制服务。
+
+宿主机脚本会登记本机生成的设备凭据。中继按批准的会话发放独立凭据，只允许建立该会话的 SSH 和 VOS 两个通道。升级时保留已有登记状态。
+
+`PUT /api/v1/sessions/device-self-enrollment` 接受设备生成的 64 位小写十六进制 Bearer 凭据，请求体为空。首次登记返回 HTTP 201，重复登记返回 200，响应均为 `{"uuid":"<设备 UUID>"}`。接口默认关闭。请求体非空返回 400，凭据无效或为保留凭据返回 401，身份冲突返回 409，限流返回 429 和 `Retry-After`，存储失败返回 500。会话恢复接口还返回 `relay_host`，供客户端连接该会话的中继。

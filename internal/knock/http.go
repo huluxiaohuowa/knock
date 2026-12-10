@@ -77,6 +77,7 @@ type api struct {
 	aliases          map[string]map[string]string
 	uuids            map[string]string
 	enrollment       *deviceEnrollment
+	selfEnrollment   bool
 }
 
 func Listen() (net.Listener, *http.Server, error) {
@@ -96,6 +97,7 @@ func Listen() (net.Listener, *http.Server, error) {
 		return nil, nil, errors.New("Knock requires TLS for non-loopback listeners")
 	}
 	issuer := os.Getenv("KNOCK_ENROLLMENT_ISSUER_TOKEN")
+	selfEnrollment := os.Getenv("KNOCK_SELF_ENROLLMENT") == "1"
 	deviceFile, deviceToken := os.Getenv("KNOCK_DEVICES_FILE"), os.Getenv("KNOCK_DEVICE_TOKEN")
 	var devices map[string]string
 	if deviceFile != "" || deviceToken != "" {
@@ -133,6 +135,9 @@ func Listen() (net.Listener, *http.Server, error) {
 	operatorToken := os.Getenv("KNOCK_OPERATOR_TOKEN")
 	keepLiveSessions := os.Getenv("KNOCK_CONTROL_ONLY") == "1"
 	resumeEnabled := os.Getenv("KNOCK_RESUME_ENABLED") == "1"
+	if selfEnrollment && (!resumeEnabled || host == "") {
+		return nil, nil, errors.New("automatic device enrollment requires resumable support and KNOCK_SSH_HOST")
+	}
 	if resumeEnabled && (!keepLiveSessions || relayPortFile == "") {
 		return nil, nil, errors.New("resumable support requires standalone control and relay rotation")
 	}
@@ -170,7 +175,7 @@ func Listen() (net.Listener, *http.Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	enrollment, err := loadDeviceEnrollment(stateFile, issuer, operatorToken, devices, developers, uuids)
+	enrollment, err := loadDeviceEnrollmentWithMode(stateFile, issuer, operatorToken, devices, developers, uuids, selfEnrollment)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -184,7 +189,7 @@ func Listen() (net.Listener, *http.Server, error) {
 	control := &api{
 		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales, aliases: aliases, uuids: uuids,
 		relayPortFile: relayPortFile, keepLiveSessions: keepLiveSessions, resumeEnabled: resumeEnabled,
-		operatorToken: operatorToken, enrollment: enrollment,
+		operatorToken: operatorToken, enrollment: enrollment, selfEnrollment: selfEnrollment,
 		sshHost: host, now: func() time.Time { return time.Now().UTC() },
 	}
 	return listener, &http.Server{
@@ -208,6 +213,9 @@ func (a *api) routes() http.Handler {
 	if a.enrollment != nil && a.enrollment.issuer != "" {
 		mux.HandleFunc("PUT "+basePath+"/device-enrollment", a.enrollDevice)
 		mux.HandleFunc("POST "+basePath+"/device-enrollment-grants", a.createEnrollmentGrant)
+	}
+	if a.selfEnrollment {
+		mux.HandleFunc("PUT "+basePath+"/device-self-enrollment", a.selfEnrollDevice)
 	}
 	mux.HandleFunc("PUT "+basePath+"/device-identity", a.registerDeviceUUID)
 	mux.HandleFunc("PUT "+basePath+"/devices/{id}/alias", a.setDeviceAlias)

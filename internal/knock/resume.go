@@ -35,5 +35,5 @@ func (a *api) resume(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"token": s.resumeToken})
+	writeJSON(w, http.StatusOK, map[string]string{"token": s.resumeToken, "relay_host": a.sshHost})
 }

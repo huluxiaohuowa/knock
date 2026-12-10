@@ -244,3 +244,11 @@ Knock follows upstream [FRP](https://github.com/fatedier/frp) under the
 Apache 2.0 license. Server releases are independent of VOS App packages.
 
 The developer console lists a separate SSH command for every eligible device account authorized by the session.
+
+### Automatic enrollment of new devices
+
+Set `KNOCK_SELF_ENROLLMENT=1` in `config/knock.env` on a rolling deployment with session resumption enabled and `KNOCK_SSH_HOST` configured. Upgrade the support relay and control service before enabling enrollment. The VOS app package must point to this HTTPS control service.
+
+The host installer registers a locally generated device credential. The relay accepts a separate credential for each approved session, scoped to that session’s SSH and VOS ports. Keep the existing enrollment state across upgrades.
+
+`PUT /api/v1/sessions/device-self-enrollment` uses a 64-character lowercase hexadecimal bearer credential generated on the device and an empty request body. A successful response contains `{"uuid":"<device-uuid>"}` with HTTP 201 for a new device or 200 on a retry. The endpoint is disabled by default. It returns 400 for a nonempty body, 401 for an invalid or reserved credential, 409 for a conflicting identity, 429 with `Retry-After` when enrollment is throttled, or 500 if the registration cannot be saved. The session resume response also includes `relay_host`, the host for the session-scoped relay connection.

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -35,11 +37,12 @@ type enrollmentRecords struct {
 }
 
 type deviceEnrollment struct {
-	mu      sync.RWMutex
-	path    string
-	issuer  string
-	records enrollmentRecords
-	devices map[string]string
+	mu                  sync.RWMutex
+	path                string
+	issuer              string
+	records             enrollmentRecords
+	devices             map[string]string
+	selfEnrollmentLimit *rate.Limiter
 }
 
 func tokenDigest(token string) string {
@@ -48,6 +51,13 @@ func tokenDigest(token string) string {
 }
 
 func loadDeviceEnrollment(stateFile, issuer, operator string, devices, developers, uuids map[string]string) (*deviceEnrollment, error) {
+	return loadDeviceEnrollmentWithMode(stateFile, issuer, operator, devices, developers, uuids, false)
+}
+
+func loadDeviceEnrollmentWithMode(stateFile, issuer, operator string, devices, developers, uuids map[string]string, selfEnrollment bool) (*deviceEnrollment, error) {
+	if selfEnrollment && stateFile == "" {
+		return nil, errors.New("automatic device enrollment requires persistent state")
+	}
 	if stateFile == "" && issuer == "" {
 		return nil, nil
 	}
@@ -67,8 +77,11 @@ func loadDeviceEnrollment(stateFile, issuer, operator string, devices, developer
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("cannot read Knock enrollment registry")
 	}
-	if issuer == "" && len(e.records.Digests) == 0 {
+	if issuer == "" && len(e.records.Digests) == 0 && !selfEnrollment {
 		return nil, nil
+	}
+	if selfEnrollment {
+		e.selfEnrollmentLimit = rate.NewLimiter(rate.Every(time.Second), 20)
 	}
 	if issuer != "" && (issuer == operator || containsToken(devices, issuer) || containsToken(developers, issuer)) {
 		return nil, errors.New("Knock enrollment issuer token must be distinct")

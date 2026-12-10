@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -551,7 +552,13 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 			controlConn := acceptedConn.conn
 			if !internal {
 				var controlRW io.ReadWriter
-				controlRW, err = acceptedConn.newControlReadWriter(conn, svr.auth.EncryptionKey())
+				key := svr.auth.EncryptionKey()
+				if strings.HasPrefix(m.ClientID, supportClientPrefix) {
+					_, _, key, err = svr.authenticateSupport(m)
+				}
+				if err == nil {
+					controlRW, err = acceptedConn.newControlReadWriter(conn, key)
+				}
 				if err == nil {
 					controlConn = acceptedConn.messageConnFor(controlRW)
 				}
@@ -873,6 +880,21 @@ func (svr *Service) RegisterControl(
 	// If client's RunID is empty, it's a new client, we just create a new controller.
 	// Otherwise, we check if there is one controller has the same run id. If so, we release previous controller and start new one.
 	var err error
+	supportProxy := ""
+	authVerifier := svr.auth.Verifier
+	encryptionKey := svr.auth.EncryptionKey()
+	if strings.HasPrefix(loginMsg.ClientID, supportClientPrefix) {
+		if wireProtocol != wire.ProtocolV2 || !svr.cfg.Transport.TLS.Force {
+			return nil, fmt.Errorf("support session login requires TLS and wire protocol v2")
+		}
+		supportProxy, authVerifier, encryptionKey, err = svr.authenticateSupport(loginMsg)
+		if err != nil {
+			return nil, err
+		}
+		loginMsg.RunID = "support-" + strings.TrimPrefix(supportProxy, "knock-")
+	} else if strings.HasPrefix(loginMsg.RunID, "support-") {
+		return nil, fmt.Errorf("reserved support run ID")
+	}
 	if loginMsg.RunID == "" {
 		loginMsg.RunID, err = util.RandID()
 		if err != nil {
@@ -891,8 +913,7 @@ func (svr *Service) RegisterControl(
 		ctlConn.RemoteAddr().String(), loginMsg.Version, loginMsg.Hostname, loginMsg.Os, loginMsg.Arch)
 
 	// Check auth.
-	authVerifier := svr.auth.Verifier
-	if internal && loginMsg.ClientSpec.AlwaysAuthPass {
+	if supportProxy == "" && internal && loginMsg.ClientSpec.AlwaysAuthPass {
 		authVerifier = auth.AlwaysPassVerifier
 	}
 	if err := authVerifier.VerifyLogin(loginMsg); err != nil {
@@ -904,7 +925,8 @@ func (svr *Service) RegisterControl(
 		PxyManager:     svr.pxyManager,
 		PluginManager:  svr.pluginManager,
 		AuthVerifier:   authVerifier,
-		EncryptionKey:  svr.auth.EncryptionKey(),
+		EncryptionKey:  encryptionKey,
+		SupportProxy:   supportProxy,
 		Conn:           ctlConn,
 		Session:        session,
 		LoginMsg:       loginMsg,
