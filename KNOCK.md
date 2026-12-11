@@ -163,7 +163,7 @@ are rejected.
 | POST | `/offer-ssh` | Developer | `device_id` of a previously supported device, `public_key`, positive integer `duration_minutes`; 201 `requested`; 30 minutes to respond |
 | POST | `/{id}/approve-ssh` | Device | 200 `approved`; preserves the developer's chosen duration |
 | POST | `/{id}/received` | Device | Empty body; 204, record the first time the device’s VOS view reads a developer offer while it is requested |
-| POST | `/{id}/key-installed` | Device | 200; starts the authorized work timer when the device writes the public key |
+| POST | `/{id}/key-installed` | Device | Optional JSON `{"installed":true}`; 200; starts the authorized work timer when the device writes the public key. The report names the credential the session accepts. 400 `invalid_key_report` for a malformed body |
 | POST | `/{id}/ssh-ready` | Device | `port` 28000–38000, `user` non-root account, `web_port` distinct from SSH port in the same range, and optional `host`. 204 on first readiness and on identical heartbeat |
 | POST | `/{id}/resume` | Device owning the session | Empty body and no query. Returns 200 JSON `{"token":"<64 lowercase hexadecimal characters>"}`. The same authorization returns the same credential. Use it as `knock_resume_token` metadata on the two managed FRP proxies only. Missing or wrong-role bearer returns 401, another device or unknown session returns 404, and a disabled capability, missing assigned relay, or unsupported session state returns 409. A request body returns 400 and a state write failure returns 500. |
 | POST | `/{id}/deny` | Device | 200, requested → denied |
@@ -221,7 +221,11 @@ when the account or mode changes. Sessions of that device carry
 `fallback_account` and `fallback_mode` so the console can name the account
 before the relay endpoint is ready. Every session also carries `ssh_host`, the
 relay address developers reach, so the console can name the server while the
-per-session port is still unassigned.
+per-session port is still unassigned. A session carries `key_installed` once
+the device reports whether the session key reached the host account. A device
+without the host agent writes that key itself from version 0.1.27 onwards, and
+an older device reports nothing and keeps the password login. The console
+uses the report to name the credential and the matching SSH command.
 
 `PUT /device-enrollment` is available only when `KNOCK_ENROLLMENT_ISSUER_TOKEN`
 is configured. The bearer credential is a separate 32-byte random value

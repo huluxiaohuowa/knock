@@ -27,30 +27,34 @@ const (
 )
 
 type session struct {
-	ID                string         `json:"id"`
-	PairingCode       string         `json:"pairing_code,omitempty"`
-	DeviceID          string         `json:"device_id"`
-	DeveloperID       string         `json:"developer_id,omitempty"`
-	State             string         `json:"state"`
-	Initiator         string         `json:"initiator,omitempty"`
-	DurationMinutes   int            `json:"duration_minutes,omitempty"`
-	RelayPort         int            `json:"relay_port,omitempty"`
-	ResumeSupported   bool           `json:"resume_supported,omitempty"`
-	CreatedAt         time.Time      `json:"created_at"`
-	RespondBy         time.Time      `json:"respond_by"`
-	ExpiresAt         time.Time      `json:"expires_at"`
-	AccessStartedAt   *time.Time     `json:"access_started_at,omitempty"`
-	ReceivedAt        *time.Time     `json:"received_at,omitempty"`
-	ReadyAt           *time.Time     `json:"ready_at,omitempty"`
-	SSHKey            string         `json:"ssh_public_key,omitempty"`
-	SSHKeyFingerprint string         `json:"ssh_key_fingerprint,omitempty"`
-	SSH               *sshConnection `json:"ssh,omitempty"`
-	WebURL            string         `json:"web_url,omitempty"`
-	ForgottenDevice   bool           `json:"forgotten_device,omitempty"`
-	sshSeenAt         time.Time
-	resumeToken       string
-	pairingFailures   int
-	pairingRetryAt    time.Time
+	ID                string     `json:"id"`
+	PairingCode       string     `json:"pairing_code,omitempty"`
+	DeviceID          string     `json:"device_id"`
+	DeveloperID       string     `json:"developer_id,omitempty"`
+	State             string     `json:"state"`
+	Initiator         string     `json:"initiator,omitempty"`
+	DurationMinutes   int        `json:"duration_minutes,omitempty"`
+	RelayPort         int        `json:"relay_port,omitempty"`
+	ResumeSupported   bool       `json:"resume_supported,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	RespondBy         time.Time  `json:"respond_by"`
+	ExpiresAt         time.Time  `json:"expires_at"`
+	AccessStartedAt   *time.Time `json:"access_started_at,omitempty"`
+	ReceivedAt        *time.Time `json:"received_at,omitempty"`
+	ReadyAt           *time.Time `json:"ready_at,omitempty"`
+	SSHKey            string     `json:"ssh_public_key,omitempty"`
+	SSHKeyFingerprint string     `json:"ssh_key_fingerprint,omitempty"`
+	// KeyInstalled records whether the device wrote the session key to the
+	// host account. Only the host agent path did so before version 0.1.27,
+	// so the console needs the report to name the right credential.
+	KeyInstalled    *bool          `json:"key_installed,omitempty"`
+	SSH             *sshConnection `json:"ssh,omitempty"`
+	WebURL          string         `json:"web_url,omitempty"`
+	ForgottenDevice bool           `json:"forgotten_device,omitempty"`
+	sshSeenAt       time.Time
+	resumeToken     string
+	pairingFailures int
+	pairingRetryAt  time.Time
 }
 
 func (s session) forDeveloper() session {

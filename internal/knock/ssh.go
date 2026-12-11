@@ -1,6 +1,7 @@
 package knock
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -365,7 +366,8 @@ func (a *api) keyInstalled(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if !emptyBody(w, r) {
+	installed, ok := readKeyInstalled(w, r)
+	if !ok {
 		return
 	}
 	a.mu.Lock()
@@ -378,10 +380,52 @@ func (a *api) keyInstalled(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusConflict, "invalid_state")
 		return
 	}
+	if installed != nil {
+		s.KeyInstalled = installed
+	} else if s.KeyInstalled == nil {
+		s.KeyInstalled = a.legacyKeyInstalled(s.DeviceID)
+	}
 	if s.AccessStartedAt != nil {
-		writeJSON(w, http.StatusOK, a.view(s))
+		// The report still has to reach the store, so the console keeps
+		// naming the credential the session accepts.
+		a.respond(w, http.StatusOK, s, false)
 		return
 	}
 	s.startAccess(a.now())
 	a.respond(w, http.StatusOK, s, false)
+}
+
+// readKeyInstalled reads the optional report body. A device that reports
+// without a body keeps the legacy contract, where the report only announced
+// that the key was ready.
+func readKeyInstalled(w http.ResponseWriter, r *http.Request) (*bool, bool) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+	if err != nil {
+		failure(w, http.StatusBadRequest, "unexpected_body")
+		return nil, false
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, true
+	}
+	var report struct {
+		Installed *bool `json:"installed"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&report) != nil || decoder.Decode(new(any)) != io.EOF || report.Installed == nil {
+		failure(w, http.StatusBadRequest, "invalid_key_report")
+		return nil, false
+	}
+	return report.Installed, true
+}
+
+// legacyKeyInstalled mirrors the contract of the devices that report without
+// a body. Only the host agent wrote the key to the host account back then, so
+// a device that runs on the built-in account keeps the password login.
+func (a *api) legacyKeyInstalled(device string) *bool {
+	installed := true
+	if account, ok := a.fallbackAccounts[device]; ok && account.Mode == fallbackModeHostAccount {
+		installed = false
+	}
+	return &installed
 }

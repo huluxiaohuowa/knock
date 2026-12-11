@@ -19,6 +19,7 @@ interface Session {
   ssh_host?: string
   fallback_account?: string
   fallback_mode?: string
+  key_installed?: boolean
   web_url?: string
   ssh_key_fingerprint?: string
 }
@@ -109,11 +110,22 @@ function belongsToActiveQueue(item: Session) {
 const availableDevices = computed(() => devices.value)
 
 const canClaim = computed(() => session.value?.initiator === 'customer' && session.value.state === 'pending')
+// The host agent writes the session key to the host account. A device that
+// runs on the built-in host account only does so when the application
+// container installs the key, and the device reports whether that worked.
+const usesSessionKey = computed(() => {
+  if (session.value?.fallback_mode === 'host_account') return session.value?.key_installed === true
+  return true
+})
+const loginMethod = computed(() => usesSessionKey.value
+  ? t('Session public key', '会话公钥')
+  : t('Built-in host account password', '内置宿主账号口令'))
 const sshCommands = computed(() => {
   const ssh = session.value?.ssh
   if (!ssh) return []
+  const key = usesSessionKey.value ? ' -i <session-key>' : ''
   return (ssh.users?.length ? ssh.users : [ssh.user]).map(user => ({
-    user, command: `ssh -p ${ssh.port} ${user}@${ssh.host}`,
+    user, command: `ssh -p ${ssh.port}${key} ${user}@${ssh.host}`,
   }))
 })
 const fallbackUsers = computed(() => (session.value?.fallback_account || '')
@@ -650,12 +662,14 @@ onUnmounted(() => clearInterval(clock))
           <div><dt>{{ t('Server', '服务器') }}</dt><dd>{{ session.ssh.host }}</dd></div>
           <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ session.ssh.port }}</dd></div>
           <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ sshCommands.map(entry => entry.user).join(', ') }}</dd></div>
+          <div><dt>{{ t('Login method', '登录方式') }}</dt><dd>{{ loginMethod }}</dd></div>
           <div v-if="session.web_url"><dt>{{ t('VOS address', 'VOS 地址') }}</dt><dd>{{ session.web_url }}</dd></div>
           <div v-if="session.fallback_mode"><dt>{{ t('Account source', '账号来源') }}</dt><dd>{{ fallbackSource }}</dd></div>
         </dl>
         <dl v-else class="addresses">
           <div v-if="sshHost"><dt>{{ t('Server', '服务器') }}</dt><dd>{{ sshHost }}</dd></div>
           <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ fallbackCommands.map(entry => entry.user).join(', ') }}</dd></div>
+          <div v-if="session.fallback_mode"><dt>{{ t('Login method', '登录方式') }}</dt><dd>{{ loginMethod }}</dd></div>
           <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ fallbackPortLabel }}</dd></div>
           <div v-if="session.fallback_mode"><dt>{{ t('Account source', '账号来源') }}</dt><dd>{{ fallbackSource }}</dd></div>
         </dl>
@@ -663,6 +677,10 @@ onUnmounted(() => clearInterval(clock))
           <code>{{ entry.command }}</code>
           <button type="button" @click="copySSH(entry.command)">{{ t('Copy SSH command', '复制 SSH 命令') }}</button>
         </div>
+        <p v-if="usesSessionKey && sshCommands.length" class="caption">
+          {{ t('Sign in with the private key of the session key you submitted.',
+                 '使用你提交会话公钥对应的私钥登录。') }}
+        </p>
         <div v-for="entry in fallbackCommands" :key="entry.user" class="ssh-command">
           <code>{{ entry.command }}</code>
         </div>
