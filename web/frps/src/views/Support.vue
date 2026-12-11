@@ -16,6 +16,8 @@ interface Session {
   expires_at: string
   received_at?: string
   ssh?: { host: string; port: number; user: string; users?: string[] }
+  fallback_account?: string
+  fallback_mode?: string
   web_url?: string
   ssh_key_fingerprint?: string
 }
@@ -113,6 +115,19 @@ const sshCommands = computed(() => {
     user, command: `ssh -p ${ssh.port} ${user}@${ssh.host}`,
   }))
 })
+const fallbackUsers = computed(() => (session.value?.fallback_account || '')
+  .split(',')
+  .map(item => item.trim())
+  .filter(Boolean))
+// The reported relay endpoint replaces the placeholder, so the fallback command
+// is only offered while the session has no endpoint yet.
+const fallbackCommands = computed(() => session.value?.ssh ? [] : fallbackUsers.value.map(user => ({
+  user,
+  command: t(`ssh -p <port> ${user}@<server>`, `ssh -p <端口> ${user}@<服务器>`),
+})))
+const fallbackSource = computed(() => session.value?.fallback_mode === 'host_agent'
+  ? t('Host agent', '宿主代理')
+  : t('Built-in host account', '内置宿主账号'))
 const remaining = computed(() => {
   if (!session.value || !active.value) return ''
   const seconds = Math.max(0, Math.ceil((Date.parse(session.value.expires_at) - now.value) / 1000))
@@ -621,16 +636,24 @@ onUnmounted(() => clearInterval(clock))
           <dt>{{ t('SSH key fingerprint', 'SSH 公钥指纹') }}</dt><dd>{{ session.ssh_key_fingerprint }}</dd>
         </div>
       </dl>
-      <div v-if="sshCommands.length" class="connection">
+      <div v-if="sshCommands.length || fallbackCommands.length" class="connection">
         <dl v-if="session.ssh" class="addresses">
           <div><dt>{{ t('Server', '服务器') }}</dt><dd>{{ session.ssh.host }}</dd></div>
           <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ session.ssh.port }}</dd></div>
           <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ sshCommands.map(entry => entry.user).join(', ') }}</dd></div>
           <div v-if="session.web_url"><dt>{{ t('VOS address', 'VOS 地址') }}</dt><dd>{{ session.web_url }}</dd></div>
         </dl>
+        <dl v-else class="addresses">
+          <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ fallbackCommands.map(entry => entry.user).join(', ') }}</dd></div>
+          <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ t('Shown once the device is ready', '设备就绪后显示') }}</dd></div>
+          <div v-if="session.fallback_mode"><dt>{{ t('Account source', '账号来源') }}</dt><dd>{{ fallbackSource }}</dd></div>
+        </dl>
         <div v-for="entry in sshCommands" :key="entry.user" class="ssh-command">
           <code>{{ entry.command }}</code>
           <button type="button" @click="copySSH(entry.command)">{{ t('Copy SSH command', '复制 SSH 命令') }}</button>
+        </div>
+        <div v-for="entry in fallbackCommands" :key="entry.user" class="ssh-command">
+          <code>{{ entry.command }}</code>
         </div>
         <span role="status">{{ copyState }}</span>
         <a v-if="session.web_url" :href="session.web_url" target="_blank" rel="noopener noreferrer">

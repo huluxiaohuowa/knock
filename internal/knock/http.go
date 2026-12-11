@@ -60,6 +60,23 @@ func (s session) forDeveloper() session {
 	return s
 }
 
+// The fallback account is device registration state rather than session state,
+// so it is attached to API responses only and never reaches the session store.
+type sessionView struct {
+	session
+	FallbackAccount string `json:"fallback_account,omitempty"`
+	FallbackMode    string `json:"fallback_mode,omitempty"`
+}
+
+func (a *api) view(s session) sessionView {
+	view := sessionView{session: s}
+	if account, ok := a.fallbackAccounts[s.DeviceID]; ok {
+		view.FallbackAccount = account.Account
+		view.FallbackMode = account.Mode
+	}
+	return view
+}
+
 type api struct {
 	mu               sync.Mutex
 	sessions         map[string]session
@@ -75,6 +92,7 @@ type api struct {
 	login            *developerLogin
 	locales          map[string]string
 	aliases          map[string]map[string]string
+	fallbackAccounts map[string]deviceFallbackAccount
 	uuids            map[string]string
 	enrollment       *deviceEnrollment
 	selfEnrollment   bool
@@ -171,6 +189,10 @@ func Listen() (net.Listener, *http.Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	fallbackAccounts, err := loadDeviceFallbackAccounts(stateFile)
+	if err != nil {
+		return nil, nil, err
+	}
 	uuids, err := loadDeviceUUIDs(stateFile)
 	if err != nil {
 		return nil, nil, err
@@ -187,7 +209,8 @@ func Listen() (net.Listener, *http.Server, error) {
 		return nil, nil, err
 	}
 	control := &api{
-		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales, aliases: aliases, uuids: uuids,
+		devices: devices, developers: developers, stateFile: stateFile, sessions: sessions, login: login, locales: locales, aliases: aliases,
+		fallbackAccounts: fallbackAccounts, uuids: uuids,
 		relayPortFile: relayPortFile, keepLiveSessions: keepLiveSessions, resumeEnabled: resumeEnabled,
 		operatorToken: operatorToken, enrollment: enrollment, selfEnrollment: selfEnrollment,
 		sshHost: host, now: func() time.Time { return time.Now().UTC() },
@@ -218,6 +241,7 @@ func (a *api) routes() http.Handler {
 		mux.HandleFunc("PUT "+basePath+"/device-self-enrollment", a.selfEnrollDevice)
 	}
 	mux.HandleFunc("PUT "+basePath+"/device-identity", a.registerDeviceUUID)
+	mux.HandleFunc("PUT "+basePath+"/device-fallback-account", a.setDeviceFallbackAccount)
 	mux.HandleFunc("PUT "+basePath+"/devices/{id}/alias", a.setDeviceAlias)
 	mux.HandleFunc("GET "+basePath+"/preferences", a.developerPreferences)
 	mux.HandleFunc("PUT "+basePath+"/preferences", a.developerPreferences)
@@ -280,7 +304,7 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	a.expire()
-	result := []session{}
+	result := []sessionView{}
 	for _, s := range a.sessions {
 		if device != "" && s.DeviceID == device {
 			s.SSH, s.WebURL = nil, ""
@@ -293,10 +317,10 @@ func (a *api) list(w http.ResponseWriter, r *http.Request) {
 			s = s.forDeveloper()
 		}
 		s.ForgottenDevice = false
-		result = append(result, s)
+		result = append(result, a.view(s))
 	}
 	a.mu.Unlock()
-	slices.SortFunc(result, func(a, b session) int {
+	slices.SortFunc(result, func(a, b sessionView) int {
 		if comparison := b.CreatedAt.Compare(a.CreatedAt); comparison != 0 {
 			return comparison
 		}
@@ -343,7 +367,7 @@ func (a *api) change(developerRole bool, from, to string) http.HandlerFunc {
 				s = s.forDeveloper()
 			}
 			s.ForgottenDevice = false
-			writeJSON(w, http.StatusOK, s)
+			writeJSON(w, http.StatusOK, a.view(s))
 			return
 		}
 		if !active(s.State) || (from != "" && s.State != from) ||
@@ -386,7 +410,7 @@ func (a *api) respond(w http.ResponseWriter, status int, s session, developerVie
 	if developerView {
 		s = s.forDeveloper()
 	}
-	writeJSON(w, status, s)
+	writeJSON(w, status, a.view(s))
 }
 
 func (a *api) hasPreviousDevice(developer, device string) bool {

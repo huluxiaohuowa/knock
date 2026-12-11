@@ -78,7 +78,7 @@ func (a *api) requestSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if active(s.State) && s.DeveloperID == developer && s.SSHKey == canonical {
-		writeJSON(w, http.StatusOK, s.forDeveloper())
+		writeJSON(w, http.StatusOK, a.view(s.forDeveloper()))
 		return
 	}
 	if s.State != "pending" {
@@ -379,7 +379,7 @@ func (a *api) keyInstalled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.AccessStartedAt != nil {
-		writeJSON(w, http.StatusOK, s)
+		writeJSON(w, http.StatusOK, a.view(s))
 		return
 	}
 	s.startAccess(a.now())

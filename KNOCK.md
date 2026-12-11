@@ -155,6 +155,7 @@ are rejected.
 | POST | `/device-enrollment-grants` | Trusted enrollment issuer | Empty body. 201 with `grant` and `expires_at` |
 | PUT | `/device-enrollment` | Trusted issuer or one-device grant | JSON with `uuid` (canonical UUIDv4) and `device_token` (32 random bytes encoded as 64 lowercase hex digits). 204 on success or idempotent retry |
 | PUT | `/device-identity` | Device | JSON `{"uuid":"03dd382c-826d-4d14-9607-6a95d0b9e91b"}`; canonical version-4 UUID. 204 on success |
+| PUT | `/device-fallback-account` | Device | JSON `{"account":"vivibit","mode":"host_account"}`; `account` is a non-root SSH account name and `mode` is `host_account` for a built-in host account or `host_agent` for a restored host agent. 204 on success or an unchanged report. 400 `invalid_fallback_account` for a malformed body or invalid account, 500 `fallback_account_store_failed` for a storage failure |
 | GET | `/device-aliases` | Developer | 200, JSON object mapping visible active or previously supported device IDs to this developer’s saved nicknames, or `{}` |
 | PUT | `/devices/{id}/alias` | Developer | JSON `{"alias":"Workshop"}`; up to 48 printable characters after trimming. Empty string removes the nickname. 204 on success |
 | POST | `/start-ssh` | Device | `duration_minutes` positive integer, 201 `pending`; the request is claimable for 30 minutes |
@@ -212,6 +213,13 @@ by internal enrollment ID in `<KNOCK_STATE_FILE>.device-uuids.json`. 400
 UUID already bound to another device. The authenticated enrollment still
 owns historical sessions and nicknames when a missing UUID is generated.
 Developers can see UUIDs for sessions they can access.
+
+A device without a host agent logs in with a built-in host account and
+reports it with `PUT /device-fallback-account`. The account is stored by device
+ID in `<KNOCK_STATE_FILE>.device-fallback-accounts.json` and is replaced only
+when the account or mode changes. Sessions of that device carry
+`fallback_account` and `fallback_mode` so the console can name the account
+before the relay endpoint is ready.
 
 `PUT /device-enrollment` is available only when `KNOCK_ENROLLMENT_ISSUER_TOKEN`
 is configured. The bearer credential is a separate 32-byte random value
