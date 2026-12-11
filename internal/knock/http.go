@@ -66,10 +66,14 @@ type sessionView struct {
 	session
 	FallbackAccount string `json:"fallback_account,omitempty"`
 	FallbackMode    string `json:"fallback_mode,omitempty"`
+	// SSHHost is the relay address developers reach. It is known before a
+	// session reports its endpoint, so the console can name the server while
+	// the per-session port is still unassigned.
+	SSHHost string `json:"ssh_host,omitempty"`
 }
 
 func (a *api) view(s session) sessionView {
-	view := sessionView{session: s}
+	view := sessionView{session: s, SSHHost: a.sshHost}
 	if account, ok := a.fallbackAccounts[s.DeviceID]; ok {
 		view.FallbackAccount = account.Account
 		view.FallbackMode = account.Mode

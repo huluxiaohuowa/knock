@@ -107,6 +107,9 @@ func TestDeviceFallbackAccountReachesSessionResponseOnly(t *testing.T) {
 		!strings.Contains(listed, `"fallback_mode":"host_account"`) {
 		t.Fatalf("the session response did not carry the fallback account: %s", listed)
 	}
+	if !strings.Contains(listed, `"ssh_host":"relay.example.test"`) {
+		t.Fatalf("the session response did not carry the relay host: %s", listed)
+	}
 	stored, err := os.ReadFile(stateFile)
 	if err != nil {
 		t.Fatal(err)

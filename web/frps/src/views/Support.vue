@@ -16,6 +16,7 @@ interface Session {
   expires_at: string
   received_at?: string
   ssh?: { host: string; port: number; user: string; users?: string[] }
+  ssh_host?: string
   fallback_account?: string
   fallback_mode?: string
   web_url?: string
@@ -119,12 +120,20 @@ const fallbackUsers = computed(() => (session.value?.fallback_account || '')
   .split(',')
   .map(item => item.trim())
   .filter(Boolean))
+// The relay address is known before the session reports its endpoint, so the
+// console can name the server while the per-session port is still unassigned.
+const sshHost = computed(() => session.value?.ssh?.host || session.value?.ssh_host || '')
 // The reported relay endpoint replaces the placeholder, so the fallback command
 // is only offered while the session has no endpoint yet.
 const fallbackCommands = computed(() => session.value?.ssh ? [] : fallbackUsers.value.map(user => ({
   user,
-  command: t(`ssh -p <port> ${user}@<server>`, `ssh -p <端口> ${user}@<服务器>`),
+  command: sshHost.value
+    ? t(`ssh -p <port> ${user}@${sshHost.value}`, `ssh -p <端口> ${user}@${sshHost.value}`)
+    : t(`ssh -p <port> ${user}@<server>`, `ssh -p <端口> ${user}@<服务器>`),
 })))
+const fallbackPortLabel = computed(() => session.value && (session.value.state === 'pending' || session.value.state === 'requested')
+  ? t('Allocated once the developer claims it', '开发者接单后分配')
+  : t('Shown once the device is ready', '设备就绪后显示'))
 const fallbackSource = computed(() => session.value?.fallback_mode === 'host_agent'
   ? t('Host agent', '宿主代理')
   : t('Built-in host account', '内置宿主账号'))
@@ -642,10 +651,12 @@ onUnmounted(() => clearInterval(clock))
           <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ session.ssh.port }}</dd></div>
           <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ sshCommands.map(entry => entry.user).join(', ') }}</dd></div>
           <div v-if="session.web_url"><dt>{{ t('VOS address', 'VOS 地址') }}</dt><dd>{{ session.web_url }}</dd></div>
+          <div v-if="session.fallback_mode"><dt>{{ t('Account source', '账号来源') }}</dt><dd>{{ fallbackSource }}</dd></div>
         </dl>
         <dl v-else class="addresses">
+          <div v-if="sshHost"><dt>{{ t('Server', '服务器') }}</dt><dd>{{ sshHost }}</dd></div>
           <div><dt>{{ t('SSH username', 'SSH 用户名') }}</dt><dd>{{ fallbackCommands.map(entry => entry.user).join(', ') }}</dd></div>
-          <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ t('Shown once the device is ready', '设备就绪后显示') }}</dd></div>
+          <div><dt>{{ t('SSH port', 'SSH 端口') }}</dt><dd>{{ fallbackPortLabel }}</dd></div>
           <div v-if="session.fallback_mode"><dt>{{ t('Account source', '账号来源') }}</dt><dd>{{ fallbackSource }}</dd></div>
         </dl>
         <div v-for="entry in sshCommands" :key="entry.user" class="ssh-command">

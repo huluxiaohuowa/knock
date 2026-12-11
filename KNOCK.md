@@ -219,7 +219,9 @@ reports it with `PUT /device-fallback-account`. The account is stored by device
 ID in `<KNOCK_STATE_FILE>.device-fallback-accounts.json` and is replaced only
 when the account or mode changes. Sessions of that device carry
 `fallback_account` and `fallback_mode` so the console can name the account
-before the relay endpoint is ready.
+before the relay endpoint is ready. Every session also carries `ssh_host`, the
+relay address developers reach, so the console can name the server while the
+per-session port is still unassigned.
 
 `PUT /device-enrollment` is available only when `KNOCK_ENROLLMENT_ISSUER_TOKEN`
 is configured. The bearer credential is a separate 32-byte random value
