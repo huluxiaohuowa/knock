@@ -376,7 +376,7 @@ func (a *api) keyInstalled(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.State != "approved" || s.SSHKey == "" || s.Initiator == "" {
+	if (s.State != "approved" && s.State != "ready") || s.SSHKey == "" || s.Initiator == "" {
 		failure(w, http.StatusConflict, "invalid_state")
 		return
 	}

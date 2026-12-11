@@ -114,6 +114,17 @@ func TestKeyInstalledReportNamesTheCredential(t *testing.T) {
 		t.Fatalf("a legacy report must keep the host agent key: %+v", written)
 	}
 
+	// A device that reports after the endpoint is ready still updates the
+	// console, because the report can arrive after the first heartbeat.
+	late := claim("node", "node-token")
+	do(http.MethodPost, "/"+late.ID+"/ssh-ready", "node-token",
+		`{"port":28000,"web_port":28001,"user":"vivibit"}`, 204)
+	reported = sessionOf(do(http.MethodPost, "/"+late.ID+"/key-installed", "node-token",
+		`{"installed":false}`, 200))
+	if value, ok := installed(reported); !ok || value {
+		t.Fatalf("a late report must record the failed install: %+v", reported)
+	}
+
 	// A report that names no result is rejected.
 	broken := claim("node", "node-token")
 	do(http.MethodPost, "/"+broken.ID+"/key-installed", "node-token", `{"installed":"yes"}`, 400)
